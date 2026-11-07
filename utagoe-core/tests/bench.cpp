@@ -73,13 +73,10 @@ int main(int argc, char** argv) {
                                                            s.krkPhase = KrkPhase::Positive; s.levelAdpt = LevelAdpt::None; }, true},
         {"wave + LPF/HPF, no analysis",  [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.lowPass = s.highPass = true; s.introMode = IntroMode::None;
                                                            s.adptMode = AdptMode::Manual; s.krkPhase = KrkPhase::Positive; s.levelAdpt = LevelAdpt::None; }, true},
-        {"model robust (v3 align)",      [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Robust; }, false},
-        {"model ensemble (v3 align)",    [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Ensemble; }, false},
-        {"model robust (GCC)",           [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Robust; s.waveAlign = WaveAlign::Gcc; }, false},
-        {"model kalman (GCC)",           [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Kalman; s.waveAlign = WaveAlign::Gcc; }, false},
+        {"model adaptive (v3 align)",    [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Adaptive; }, false},
+        {"model adaptive (GCC)",         [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Adaptive; s.waveAlign = WaveAlign::Gcc; }, false},
         {"model nmf (GCC)",              [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Nmf; s.waveAlign = WaveAlign::Gcc; }, false},
         {"model spatial (GCC)",          [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Spatial; s.waveAlign = WaveAlign::Gcc; }, false},
-        {"model ensemble (GCC)",         [](Settings& s) { s.mergeMode = MergeMode::ByWaveform; s.waveModel = WaveModel::Ensemble; s.waveAlign = WaveAlign::Gcc; }, false},
         {"defaults (freq + analysis)",   [](Settings&) {}, true},
         {"defaults, float path",         [](Settings&) {}, false},
     };

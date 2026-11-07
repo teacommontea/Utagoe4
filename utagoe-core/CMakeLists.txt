@@ -150,12 +150,9 @@ set(CORE_SOURCES
     src/decode.cpp src/encode.cpp src/mediafoundation.cpp src/log.cpp src/stepcache.cpp
     src/algorithms/v3/engine.cpp src/algorithms/v3/freq_engine.cpp src/algorithms/v3/vocal_func.cpp src/algorithms/v3/fir.cpp
     src/algorithms/v3/pipeline.cpp src/algorithms/v3/worker.cpp
-    src/algorithms/refcancel/rc_dsp.cpp src/algorithms/refcancel/rc_pipeline.cpp
-    src/algorithms/refcancel/robust.cpp src/algorithms/refcancel/kalman.cpp src/algorithms/refcancel/hammerstein.cpp
-    src/algorithms/refcancel/nmf.cpp src/algorithms/refcancel/spatial.cpp src/algorithms/refcancel/ensemble.cpp
-    src/algorithms/hardpair/hp_dsp.cpp src/algorithms/hardpair/hp_grid.cpp src/algorithms/hardpair/hp_pipeline.cpp
-    src/algorithms/hardpair/time_map.cpp src/algorithms/hardpair/rational.cpp src/algorithms/hardpair/surface.cpp
-    src/algorithms/hardpair/lowrank.cpp
+    src/algorithms/refcancel/rc_dsp.cpp src/algorithms/refcancel/rc_pipeline.cpp src/algorithms/refcancel/rc_timemap.cpp
+    src/algorithms/refcancel/robust.cpp src/algorithms/refcancel/hammerstein.cpp
+    src/algorithms/refcancel/nmf.cpp src/algorithms/refcancel/spatial.cpp src/algorithms/refcancel/tracked.cpp
     src/algorithms/bandwidth/bw.cpp src/algorithms/lowend/lowend.cpp)
 
 add_library(utagoe_objs OBJECT ${CORE_SOURCES})
@@ -200,7 +197,7 @@ target_link_libraries(utagoe_bench PRIVATE utagoe_objs)
 target_link_options(utagoe_bench PRIVATE ${STATIC_RUNTIME})
 
 # By Waveform 代替モデルを Python 版の出力と照合する道具。配布物には含めない。
-foreach(parity rc hp bw probe)
+foreach(parity rc bw probe)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${parity}_parity.cpp)
         add_executable(utagoe_${parity}_parity EXCLUDE_FROM_ALL tests/${parity}_parity.cpp)
         target_link_libraries(utagoe_${parity}_parity PRIVATE utagoe_objs)

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -64,6 +65,7 @@ public:
     Bar& operator=(const Bar&) = delete;
     void update(double fraction, const std::string& what = "");
     void range(double from, double to);
+    void sink(std::function<void(double)> fn);
     static void report(double fraction, const std::string& what = "");
     static void report(double done, double total, const std::string& what = "");
     static Bar* current();
@@ -73,6 +75,9 @@ private:
     Eta eta_;
     double from_ = 0.0, to_ = 1.0, shown_ = 0.0;
     std::string what_;
+    std::function<void(double)> sink_;
+    std::mutex sinkLock_;
+    double sent_ = -1.0;
     std::mutex lock_;
 };
 

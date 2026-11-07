@@ -52,12 +52,10 @@ internal unsafe struct CoreSettings
     public int GpuMode;
     public int GpuNoticeHidden;
 
-    // By Waveform の代替モデル。WaveModel: 0 v3, 1 Robust, 2 Kalman, 3 Hammerstein, 4 NMF, 5 Spatial, 6 Ensemble。
+    // By Waveform の代替モデル。WaveModel: 0 v3, 14 Adaptive。
     // WaveAlign: 0 v3 の block 位置合わせ, 1 相互相関 (GCC)。
-    public const int SpansMax = 256;
     public int WaveModel;
     public int WaveAlign;
-    public fixed byte FitSpansBytes[SpansMax];
 
     // 出力するもの。0 声、1 原曲と揃えたインストの組 (_main / _inst の 2 ファイル)。
     public int OutputKind;
@@ -148,29 +146,6 @@ internal unsafe struct CoreSettings
             fixed (byte* p = OutputFolderBytes)
             {
                 for (int i = 0; i < PathMax; i++) p[i] = i < n ? b[i] : (byte)0;
-            }
-        }
-    }
-
-    public string FitSpans
-    {
-        get
-        {
-            fixed (byte* p = FitSpansBytes)
-            {
-                int n = 0;
-                while (n < SpansMax && p[n] != 0) n++;
-                return Encoding.UTF8.GetString(p, n);
-            }
-        }
-        set
-        {
-            byte[] b = Encoding.UTF8.GetBytes(value ?? "");
-            int n = Math.Min(b.Length, SpansMax - 1);
-            while (n > 0 && n < b.Length && (b[n] & 0xC0) == 0x80) n--;
-            fixed (byte* p = FitSpansBytes)
-            {
-                for (int i = 0; i < SpansMax; i++) p[i] = i < n ? b[i] : (byte)0;
             }
         }
     }
@@ -384,17 +359,6 @@ internal static class Core
 
     /// blocking。初回は UI thread 以外から呼ぶのが望ましい。
     public static GpuInfo Gpu => s_gpu.Value;
-
-    [DllImport(Dll, EntryPoint = "utagoe_check_spans")]
-    private static extern int CheckSpansRaw([MarshalAs(UnmanagedType.LPUTF8Str)] string text, byte[] errorBuf, int errorLen);
-
-    public static bool CheckSpans(string text, out string error)
-    {
-        var buf = new byte[4096];
-        int rc = CheckSpansRaw(text, buf, buf.Length);
-        error = rc == 0 ? "" : CString(buf);
-        return rc == 0;
-    }
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate void LogCallback(int kind, int id, IntPtr text, IntPtr user);

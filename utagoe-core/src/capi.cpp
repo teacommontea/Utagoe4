@@ -76,8 +76,7 @@ void toCpp(const UtagoeSettings& c, Settings& s) {
     s.gpuNoticeHidden = c.gpuNoticeHidden != 0;
 
     s.waveModel = waveModelFromInt(c.waveModel);
-    s.waveAlign = (c.waveAlign >= 0 && c.waveAlign <= 2) ? static_cast<WaveAlign>(c.waveAlign) : WaveAlign::V3Block;
-    s.fitSpans.assign(c.fitSpans, strnlen(c.fitSpans, UTAGOE_SPANS_MAX));
+    s.waveAlign = c.waveAlign == 1 || c.waveAlign == 2 ? WaveAlign::Gcc : WaveAlign::V3Block;
     s.outputKind = (c.outputKind >= 0 && c.outputKind <= 1) ? static_cast<OutputKind>(c.outputKind) : OutputKind::Vocal;
     s.outputFolder.assign(c.outputFolder, strnlen(c.outputFolder, UTAGOE_PATH_MAX));
     s.appIcon.assign(c.appIcon, strnlen(c.appIcon, UTAGOE_NAME_MAX));
@@ -132,7 +131,6 @@ void toC(const Settings& s, UtagoeSettings& c) {
 
     c.waveModel = static_cast<int32_t>(s.waveModel);
     c.waveAlign = static_cast<int32_t>(s.waveAlign);
-    copyString(c.fitSpans, UTAGOE_SPANS_MAX, s.fitSpans);
     c.outputKind = static_cast<int32_t>(s.outputKind);
     copyString(c.outputFolder, UTAGOE_PATH_MAX, s.outputFolder);
     copyString(c.appIcon, UTAGOE_NAME_MAX, s.appIcon);
@@ -212,13 +210,9 @@ const char* methodName(const Settings& s) {
     if (s.mergeMode == MergeMode::ByFrequency)
         return s.freqModel == 1 ? "Frequency / NMF" : s.freqModel == 2 ? "Frequency / Spatial" : "Frequency / Utagoe v3";
     switch (s.waveModel) {
-    case WaveModel::Robust: return "Waveform / Robust";
-    case WaveModel::Kalman: return "Waveform / Kalman";
     case WaveModel::Nmf: return "Waveform / NMF";
     case WaveModel::Spatial: return "Waveform / Spatial";
-    case WaveModel::Ensemble: return "Waveform / Ensemble";
-    case WaveModel::Surface: return "Waveform / Surface";
-    case WaveModel::LowRank: return "Waveform / Low-rank";
+    case WaveModel::Adaptive: return "Waveform / Adaptive";
     default: return "Waveform / Utagoe v3";
     }
 }
@@ -227,13 +221,12 @@ std::string describeMethod(const Settings& s) {
     const bool pair = s.outputKind == OutputKind::AlignedPair;
     const bool wave = s.mergeMode == MergeMode::ByWaveform;
     const bool model = s.waveModel != WaveModel::V3;
-    const bool hardPair = s.waveModel == WaveModel::Surface || s.waveModel == WaveModel::LowRank;
     const bool modelAligns = pair || (wave && model) || (!wave && s.freqModel > 0);
     const bool v3Analysis = !(modelAligns && s.waveAlign != WaveAlign::V3Block);
     std::string d = pair ? "Aligned pair" : methodName(s);
     auto add = [&](const std::string& part) { d += " | " + part; };
     if (modelAligns || !wave) {
-        const char* align = s.waveAlign == WaveAlign::Dense ? "dense time map" : s.waveAlign == WaveAlign::Gcc ? "cross-correlation" : "Utagoe v3 analysis";
+        const char* align = s.waveAlign == WaveAlign::Gcc ? "cross-correlation" : "Utagoe v3 analysis";
         add(std::string("alignment ") + align);
     }
     if (v3Analysis) {
@@ -255,9 +248,8 @@ std::string describeMethod(const Settings& s) {
         add(s.soundQty == SoundQty::Quality ? "accuracy quality" : "accuracy extraction");
         add("extractable level " + std::to_string(s.extractLevel));
     }
-    if (wave && model && s.waveModel != WaveModel::LowRank)
+    if (wave && model)
         add(s.waveFft > 0 ? "frequency resolution " + std::to_string(s.waveFft) : std::string("frequency resolution automatic"));
-    if (wave && model && !hardPair && !s.fitSpans.empty()) add("vocal-free passages " + s.fitSpans);
     if (s.matchBandwidth) add("match bandwidth");
     if (s.matchLowEnd) add("match low end");
     if (s.removeSubsonic) add("remove sub-bass rumble");
@@ -354,10 +346,7 @@ int32_t extractFileImpl(
     log::line("original     %s", originalPath);
     log::line("instrumental %s", instrumentalPath);
     if (s.outputKind == OutputKind::Vocal) {
-        int m = s.saveMask & (kSaveDefault | kSaveAligned | kSaveRaw | kSaveMembers);
-        const bool members = s.mergeMode == MergeMode::ByWaveform &&
-                             s.waveModel == WaveModel::Ensemble;
-        if (!members) m &= ~kSaveMembers;
+        const int m = s.saveMask & (kSaveDefault | kSaveAligned | kSaveRaw);
         s.saveMask = m ? m : kSaveDefault;
         if (s.saveMask == kSaveAligned) s.outputKind = OutputKind::AlignedPair;
     }
@@ -439,8 +428,6 @@ int32_t extractFileImpl(
     }
 
     if (cancel::requested() || !beforeWrite(progress, progressUser)) { setError(errorBuf, errorLen, "cancelled"); log::warn("cancelled"); return 4; }
-    if ((s.saveMask & kSaveMembers) && !pair && !same && std::none_of(r.extras.begin(), r.extras.end(), [](const auto& e) { return e.first != "_raw"; }))
-        log::warn("no ensemble members to save: only Ensemble has them");
     EncodeOptions enc;
     enc.format = format;
     enc.depth = depth;
@@ -617,14 +604,6 @@ UTAGOE_API void UTAGOE_CALL utagoe_gpu_status(UtagoeGpuStatus* status) {
     status->available = g.available ? 1 : 0;
     copyString(status->adapter, sizeof status->adapter, g.adapter);
     copyString(status->reason, sizeof status->reason, g.reason);
-}
-
-UTAGOE_API int32_t UTAGOE_CALL utagoe_check_spans(const char* text, char* errorBuf, int32_t errorLen) {
-    std::vector<std::pair<double, double>> spans;
-    std::string err;
-    if (parseTimeSpans(text ? text : "", spans, err)) return 0;
-    setError(errorBuf, errorLen, err);
-    return 1;
 }
 
 UTAGOE_API void UTAGOE_CALL utagoe_set_log(UtagoeLog fn, void* user) {

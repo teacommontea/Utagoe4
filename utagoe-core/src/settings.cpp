@@ -57,7 +57,7 @@ bool Settings::load(const std::string& path) {
 
     Map kv, out, gpu, model, ui;
     Map* target = nullptr;
-    char line[1024];
+    char line[16384];
     while (std::fgets(line, sizeof line, f)) {
         std::string s = trim(line);
         if (s.empty() || s[0] == ';') continue;
@@ -135,8 +135,7 @@ bool Settings::load(const std::string& path) {
         waveModel = WaveModel::V3;
     }
     const int wa = getInt(model, "Align", static_cast<int>(waveAlign));
-    waveAlign = (wa >= 0 && wa <= 2) ? static_cast<WaveAlign>(wa) : WaveAlign::V3Block;
-    fitSpans  = getStr(model, "FitSpans", fitSpans);
+    waveAlign = wa == 1 || wa == 2 ? WaveAlign::Gcc : WaveAlign::V3Block;
     matchBandwidth = getBool(model, "MatchBandwidth", matchBandwidth);
     matchLowEnd = getBool(model, "MatchLowEnd", matchLowEnd);
     waveFft = validFft(getInt(model, "Fft", waveFft));
@@ -194,7 +193,6 @@ bool Settings::save(const std::string& path) const {
     o << "Model="      << static_cast<int>(waveModel)  << "\r\n";
     o << "FreqModel="  << freqModel                    << "\r\n";
     o << "Align="      << static_cast<int>(waveAlign)  << "\r\n";
-    o << "FitSpans="   << fitSpans                     << "\r\n";
     o << "MatchBandwidth=" << (matchBandwidth ? 1 : 0) << "\r\n";
     o << "MatchLowEnd="    << (matchLowEnd ? 1 : 0)    << "\r\n";
     o << "Fft="            << waveFft                  << "\r\n";

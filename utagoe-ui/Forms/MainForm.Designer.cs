@@ -94,7 +94,7 @@ partial class MainForm
 
         SetBitBtn = Element.Button("Settings...", new Rectangle(464, 112, 89, 25), 10, "settings");
         SetBitBtn.Spacing = 6;
-        HelpBtn = Element.Button("Help...", new Rectangle(464, 152, 89, 25), 11, "question");
+        HelpBtn = Element.Button("Stats...", new Rectangle(464, 152, 89, 25), 11, "question");
         FaqBtn = Element.Button("FAQ...", new Rectangle(464, 192, 89, 25), 12, "book");
 
         AboutBtn = Element.Glyph("info", new Rectangle(464, 232, 25, 25), 13);

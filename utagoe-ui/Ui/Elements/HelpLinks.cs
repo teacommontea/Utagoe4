@@ -15,11 +15,9 @@ internal sealed class HelpLinks : IDisposable
     private readonly List<(Control Target, Func<string> Text)> _items = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 50 };
     private Control? _hover;
-    private Control? _sunk;
     private int _dwell;
 
-    /// 最大化中は説明を popup ではなく右側の説明欄へ出す (main window が設定し、元に戻すと null)。
-    public static Action<string>? Sink { get; set; }
+    public static bool Docked { get; set; }
 
     public HelpLinks()
     {
@@ -67,17 +65,7 @@ internal sealed class HelpLinks : IDisposable
             break;
         }
         if (over != _hover) { _hover = over; _dwell = 0; }
-        if (over == null) return;
-        if (Sink is { } sink)
-        {
-            // 説明欄は次の link に乗せるまで残す。同じ link の上では書き直さない。
-            if (over == _sunk || ++_dwell < 2) return;
-            _sunk = over;
-            InfoTip.CloseCurrent();
-            sink(_items.First(i => i.Target == over).Text());
-            return;
-        }
-        _sunk = null;
+        if (over == null || Docked) return;
         if (InfoTip.IsShowingFor(over)) return;
         if (++_dwell < 3) return;
         string text = _items.First(i => i.Target == over).Text();

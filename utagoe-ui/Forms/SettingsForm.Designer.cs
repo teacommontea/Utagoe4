@@ -1,4 +1,4 @@
-// 元実装の settings dialog layout を再現する。
+﻿// 元実装の settings dialog layout を再現する。
 // control 座標は TSETFORM1 resource 由来。tab / group box 内は親 container からの相対座標。
 
 #nullable enable
@@ -13,7 +13,6 @@ partial class SettingsForm
     private System.ComponentModel.IContainer? components;
 
     private BitBtn OkBitBtn = null!;
-    private BitBtn ResetButton = null!;
     private TabControl PageControl = null!;
 
     private VclRadioGroup IntroRadioGroup = null!;
@@ -56,8 +55,6 @@ partial class SettingsForm
     private Label GpuStatusLabel = null!;
     private VclRadioGroup ModelRadioGroup = null!;
     private VclRadioGroup AlignRadioGroup = null!;
-    private TextBox SpansEdit = null!;
-    private BitBtn SpansPickButton = null!;
     private ThemedCheckBox MatchBandwidthCheckBox = null!;
     private ThemedCheckBox MatchLowEndCheckBox = null!;
     private ThemedCheckBox SubsonicCheckBox = null!;
@@ -88,7 +85,6 @@ partial class SettingsForm
     private VclGroupBox FftBox = null!;
     private ThemedComboBox FftCombo = null!;
     private Label AppendLabel = null!;
-    private VclGroupBox SpansBox = null!;
 
     protected override void Dispose(bool disposing)
     {
@@ -102,7 +98,6 @@ partial class SettingsForm
         SuspendLayout();
 
         OkBitBtn = Element.Close(new Rectangle(503, 420, 89, 25), 0);
-        ResetButton = Element.Button("Reset", new Rectangle(383, 420, 108, 25), 3, "reset");
         CancelButton = OkBitBtn;
 
         PageControl = Element.Tabs(new Rectangle(8, 8, 585, 406), 2, fillToRight: true, minRows: 1);
@@ -134,10 +129,10 @@ partial class SettingsForm
         KvolBox.Controls.AddRange(new Control[] { KvolText, KvolWeak, KvolStrong, KvolTrackBar });
         FreqMainPage.Controls.AddRange(new Control[] { FreqModelRadioGroup, SoundQtyGroup, KvolBox });
 
-        SharedMain = Element.Box(new Rectangle(286, 8, 270, 140), 3);
-        AlignRadioGroup = Element.Choices(() => Messages.AlignGroup, new Rectangle(0, 0, 270, 90), 0, () => Messages.AlignNames);
-        MatchBandwidthCheckBox = Element.Check(() => Messages.MatchBandwidth, new Rectangle(4, 98, 262, 17), 1);
-        MatchLowEndCheckBox = Element.Check(() => Messages.MatchLowEnd, new Rectangle(4, 118, 262, 17), 2);
+        SharedMain = Element.Box(new Rectangle(286, 8, 270, 116), 3);
+        AlignRadioGroup = Element.Choices(() => Messages.AlignGroup, new Rectangle(0, 0, 270, 66), 0, () => Messages.AlignNames);
+        MatchBandwidthCheckBox = Element.Check(() => Messages.MatchBandwidth, new Rectangle(4, 74, 262, 17), 1);
+        MatchLowEndCheckBox = Element.Check(() => Messages.MatchLowEnd, new Rectangle(4, 94, 262, 17), 2);
         SharedMain.Controls.AddRange(new Control[] { AlignRadioGroup, MatchBandwidthCheckBox, MatchLowEndCheckBox });
 
         SharedSettings = Element.Box(new Rectangle(8, 8, 370, 250), 0);
@@ -167,17 +162,11 @@ partial class SettingsForm
         FreqMainPage.Controls.Add(SharedMain);
         FreqSettingsPage.Controls.Add(SharedSettings);
 
-        ModelRadioGroup = Element.Choices(() => Messages.ModelGroup, new Rectangle(8, 8, 270, 270), 0, () => Messages.ModelNames);
+        ModelRadioGroup = Element.Choices(() => Messages.ModelGroup, new Rectangle(8, 8, 270, 70), 0, () => Messages.ModelNames);
 
-        SpansBox = Element.Group(() => Messages.SpansGroup, new Rectangle(286, 154, 270, 82), 4);
-        SpansEdit = Element.Field(new Rectangle(10, 20, 174, 20), 0, 250);
-        SpansPickButton = Element.Button("Pick...", new Rectangle(188, 18, 72, 24), 1);
-        var spansHint = Element.Text(() => Messages.SpansHint, new Rectangle(10, 44, 252, 34));
-        spansHint.UseMnemonic = true;
-        SpansBox.Controls.AddRange(new Control[] { SpansEdit, SpansPickButton, spansHint });
-        var modelNote = Element.Text(() => Messages.ModelNote, new Rectangle(290, 242, 266, 30));
+        var modelNote = Element.Text(() => Messages.ModelNote, new Rectangle(290, 130, 266, 30));
         modelNote.UseMnemonic = true;
-        WaveMainPage.Controls.AddRange(new Control[] { ModelRadioGroup, SpansBox, modelNote });
+        WaveMainPage.Controls.AddRange(new Control[] { ModelRadioGroup, modelNote });
 
         OvspBox = Element.Group("Oversampling", new Rectangle(386, 8, 170, 70), 1);
         OvspCheckBox = Element.Check("Multiplier:", new Rectangle(11, 20, 90, 17), 0);
@@ -185,9 +174,9 @@ partial class SettingsForm
         OvspBox.Controls.AddRange(new Control[] { OvspCheckBox, OvspComboBox });
         LevelRadioGroup = Element.Choices("Instrumental Level Adjustment", new Rectangle(386, 84, 170, 114), 2,
                                           "Automatic (Averaged)", "Automatic (Adaptive)", "Manual", "None");
-        KlvlTrackBar = Element.Slider(new Rectangle(386, 204, 150, 40), 3);
-        KlvlText = Element.Dynamic(420, 244);
-        WaveSettingsPage.Controls.AddRange(new Control[] { OvspBox, LevelRadioGroup, KlvlTrackBar, KlvlText });
+        KlvlTrackBar = Element.Slider(new Rectangle(386, 204, 150, 30), 3);
+        KlvlText = Element.DynamicCentered(new Rectangle(386, 234, 150, 14));
+        WaveSettingsPage.Controls.AddRange(new Control[] { OvspBox, LevelRadioGroup, KlvlText, KlvlTrackBar });
 
         var fileBox = Element.Group("File Name Settings", new Rectangle(8, 8, 270, 138), 0);
         KnameCheckBox = Element.Check("Search For Instrumental File", new Rectangle(16, 24, 240, 17), 0);
@@ -241,7 +230,7 @@ partial class SettingsForm
         FreqPages.BringToFront();
         WavePages.BringToFront();
 
-        Controls.AddRange(new Control[] { OkBitBtn, PageControl, ResetButton });
+        Controls.AddRange(new Control[] { OkBitBtn, PageControl });
 
         ResumeLayout(false);
         PerformLayout();

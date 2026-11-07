@@ -1,8 +1,7 @@
 // 元実装の settings dialog の挙動を再現する。
-// 表示時に設定を control へコピーし、Reset で factory default、trackbar change で表示更新、変えた設定はすぐに保存する。
+// 表示時に設定を control へコピーし、trackbar change で表示更新、変えた設定はすぐに保存する。
 // v4: modal ではなくなった。開いたまま main window を操作できる。別 window (Close で閉じる) か、
-// main window を最大化したときはその中に組み込まれる。組み込み中は button を持たず、変えた設定はすぐに保存される
-// (Reset は main window の側に出る)。
+// main window を最大化したときはその中に組み込まれる。組み込み中は button を持たず、変えた設定はすぐに保存される。
 
 using System.Globalization;
 using Utagoe.App;
@@ -23,9 +22,7 @@ internal sealed partial class SettingsForm : UiWindow
 
     private readonly Func<CoreSettings> _current;
     private readonly Func<string> _originalPath;
-    private readonly WindowSlot<SpansForm> _spans = new();
 
-    private void OpenSpansPicker() => _spans.Show(this, () => new SpansForm(_originalPath(), SpansEdit.Text, text => SpansEdit.Text = text));
     private readonly HelpLinks _links = new();
     private bool _docked;
 
@@ -46,8 +43,6 @@ internal sealed partial class SettingsForm : UiWindow
         LPFTrackBar.ValueChanged    += (_, _) => LPFLabel.Text   = TrackLabels.LowPass(LPFTrackBar.Value);
         HPFTrackBar.ValueChanged    += (_, _) => HPFLabel.Text   = TrackLabels.HighPass(HPFTrackBar.Value);
 
-        SpansPickButton.Click += (_, _) => OpenSpansPicker();
-        ResetButton.Click += (_, _) => ResetToDefaults();
         OkBitBtn.Click += (_, _) => Finish();
         OutFormatCombo.SelectedIndexChanged += (_, _) => UpdateOutputControls();
         GpuCheckBox.CheckedChanged += (_, _) => GpuExactButton.Enabled = GpuFastButton.Enabled = GpuCheckBox.Checked;
@@ -115,7 +110,7 @@ internal sealed partial class SettingsForm : UiWindow
     private bool _populating;
     private readonly System.Windows.Forms.Timer _liveApply = new() { Interval = 250 };
 
-    /// main window に組み込むときは Close / Reset を隠し、その分だけ高さを詰める。
+    /// main window に組み込むときは Close を隠し、その分だけ高さを詰める。
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Docked
     {
@@ -124,7 +119,7 @@ internal sealed partial class SettingsForm : UiWindow
         {
             if (_docked == value) return;
             _docked = value;
-            OkBitBtn.Visible = ResetButton.Visible = !value;
+            OkBitBtn.Visible = !value;
             CancelButton = value ? null : OkBitBtn;
             if (value)
             {
@@ -136,16 +131,6 @@ internal sealed partial class SettingsForm : UiWindow
                 ClientSize = _fullClient;
             }
         }
-    }
-
-    public void ResetToDefaults()
-    {
-        var answer = MessageForm.Show(TopLevelControl ?? this, Messages.ResetConfirm,
-                                      Messages.Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
-                                      heading: Messages.ResetTitle, confirm: Messages.Reset);
-        if (answer != DialogResult.OK) return;
-        Populate(AppSettings.Defaults());
-        ApplyNow();
     }
 
     // どの設定を変えてもすぐに (少し待ってまとめて) 保存する。
@@ -170,11 +155,9 @@ internal sealed partial class SettingsForm : UiWindow
         foreach (Control child in c.Controls) HookLiveApply(child);
     }
 
-    // 区間の書式が読めないうちは保存しない (直し終わったときに保存される)。
     private void ApplyNow()
     {
         _liveApply.Stop();
-        if (!Core.CheckSpans(SpansEdit.Text.Trim(), out _)) return;
         Applied?.Invoke(Collect(_current()));
     }
 
@@ -182,17 +165,8 @@ internal sealed partial class SettingsForm : UiWindow
     public void SyncOutputFormat(int format) =>
         OutFormatCombo.SelectedIndex = Math.Clamp(format, 0, OutFormatCombo.Items.Count - 1);
 
-    // 区間の書式が読めないまま閉じないよう、先に確かめる。
     private void Finish()
     {
-        if (!Core.CheckSpans(SpansEdit.Text.Trim(), out string error))
-        {
-            Utagoe.Forms.MessageForm.Show(this, Messages.BadSpans(error), Messages.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            PageControl.SelectedTab = WaveTab;
-            WavePages.SelectedTab = WaveMainPage;
-            SpansEdit.Focus();
-            return;
-        }
         ApplyNow();
         Close();
     }
@@ -265,7 +239,6 @@ internal sealed partial class SettingsForm : UiWindow
         int modelIndex = Array.IndexOf(Messages.ModelOrder, s.WaveModel);
         ModelRadioGroup.ItemIndex = modelIndex >= 0 ? modelIndex : 1;
         AlignRadioGroup.ItemIndex = Math.Clamp(s.WaveAlign, 0, Messages.AlignNames.Length - 1);
-        SpansEdit.Text = s.FitSpans;
         MatchBandwidthCheckBox.Checked = s.MatchBandwidth != 0;
         MatchLowEndCheckBox.Checked = s.MatchLowEnd != 0;
         FreqModelRadioGroup.ItemIndex = Math.Clamp(s.FreqModel, 0, Messages.FreqModelNames.Length - 1);
@@ -274,7 +247,7 @@ internal sealed partial class SettingsForm : UiWindow
         UpdateEnabled();
         SyncMethodButtons();
 
-        // 値が変わらず event が出ない場合もあるので label は明示的に更新する。Reset が既定値のままでも正しく表示するため。
+        // 値が変わらず event が出ない場合もあるので label は明示的に更新する。
         KvolText.Text   = TrackLabels.ExtractLevel(KvolTrackBar.Value);
         KlvlText.Text   = TrackLabels.InstLevel(KlvlTrackBar.Value);
         CfocusText.Text = TrackLabels.Centralize(CfocusTrackBar.Value);
@@ -327,7 +300,6 @@ internal sealed partial class SettingsForm : UiWindow
 
         s.WaveModel = ModelValue;
         s.WaveAlign = Math.Max(0, AlignRadioGroup.ItemIndex);
-        s.FitSpans = SpansEdit.Text.Trim();
         s.MatchBandwidth = MatchBandwidthCheckBox.Checked ? 1 : 0;
         s.MatchLowEnd = MatchLowEndCheckBox.Checked ? 1 : 0;
         s.FreqModel = Math.Max(0, FreqModelRadioGroup.ItemIndex);
@@ -362,13 +334,11 @@ internal sealed partial class SettingsForm : UiWindow
     private void UpdateEnabled()
     {
         int method = MethodRadioGroup.ItemIndex;
-        SaveDropDown.SetAvailable(3, SaveFiles.MembersAvailable(method, ModelValue));
         bool pair = SaveDropDown.EffectiveMask == SaveFiles.Aligned;
         bool noExtract = pair;
         bool wave = method == 1;
         bool model = ModelValue > 0;
         bool gcc = AlignRadioGroup.ItemIndex >= 1;
-        bool algorithm = ModelValue is SurfaceValue or LowRankValue;
         bool freq = !noExtract && !wave;
         int freqAlgo = Math.Max(0, FreqModelRadioGroup.ItemIndex);
         bool v3Freq = freq && freqAlgo == 0;
@@ -401,8 +371,7 @@ internal sealed partial class SettingsForm : UiWindow
 
         ModelRadioGroup.Enabled = !noExtract && wave;
         AlignRadioGroup.Enabled = aligns;
-        SpansBox.Enabled = !noExtract && wave && model && !algorithm;
-        FftBox.Enabled = !noExtract && wave && model && ModelValue != LowRankValue;
+        FftBox.Enabled = !noExtract && wave && model;
         MatchBandwidthCheckBox.Enabled = !noExtract;
         MatchLowEndCheckBox.Enabled = SubsonicCheckBox.Enabled = !noExtract;
 
@@ -420,8 +389,6 @@ internal sealed partial class SettingsForm : UiWindow
         int FreqAlgo() => Math.Max(0, FreqModelRadioGroup.ItemIndex);
         bool Gcc() => (Pair() || (Wave() && Model()) || (!Wave() && FreqAlgo() > 0)) &&
                       AlignRadioGroup.ItemIndex >= 1;
-        bool SideAlgorithm() => ModelValue is SurfaceValue or LowRankValue;
-        string ModelName() => Messages.ModelShortNames[Math.Clamp(ModelValue, 0, Messages.ModelShortNames.Length - 1)];
 
         void Tip(Control target, Func<string> text, Func<string?> why) =>
             _links.Add(target, () => why() is { } reason ? text() + Messages.Tips.NotNow + reason : text());
@@ -450,12 +417,8 @@ internal sealed partial class SettingsForm : UiWindow
 
         Tip(ModelRadioGroup, () => Messages.Tips.Model, () => Pair() ? NoX() : !Wave() ? Messages.Tips.BecauseWaveOnly : null);
         Tip(AlignRadioGroup, () => Messages.Tips.Align, () => Pair() || !Wave() || Model() ? null : Messages.Tips.BecauseV3Align);
-        Tip(SpansBox, () => Messages.Tips.Spans, () =>
-            Pair() ? NoX() : !Wave() ? Messages.Tips.BecauseWaveOnly : !Model() ? Messages.Tips.BecauseV3Model :
-            SideAlgorithm() ? Messages.Tips.BecauseNoSpans(ModelName()) : null);
         Tip(FftBox, () => Messages.Tips.Fft, () =>
-            Pair() ? NoX() : !Wave() ? Messages.Tips.BecauseWaveOnly : !Model() ? Messages.Tips.BecauseV3Model :
-            ModelValue == LowRankValue ? Messages.Tips.BecauseFixedFft(ModelName()) : null);
+            Pair() ? NoX() : !Wave() ? Messages.Tips.BecauseWaveOnly : !Model() ? Messages.Tips.BecauseV3Model : null);
         Tip(MatchLowEndCheckBox, () => Messages.Tips.MatchLowEnd, () => Pair() ? NoX() : null);
         Tip(SubsonicCheckBox, () => Messages.Tips.RemoveSubsonic, () => Pair() ? NoX() : null);
         Tip(MatchBandwidthCheckBox, () => Messages.Tips.MatchBandwidth, () => Pair() ? NoX() : null);
@@ -489,9 +452,6 @@ internal sealed partial class SettingsForm : UiWindow
         if (SharedMain.Parent != main) SharedMain.Parent = main;
         if (SharedSettings.Parent != settings) SharedSettings.Parent = settings;
     }
-
-    private const int SurfaceValue = 8;
-    private const int LowRankValue = 11;
 
     private int ModelValue
     {

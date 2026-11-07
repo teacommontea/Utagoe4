@@ -7,7 +7,6 @@
 #include "algorithms/v3/engine.h"
 #include "gpu.h"
 #include "algorithms/refcancel/rc.h"
-#include "algorithms/hardpair/hp.h"
 #include "algorithms/bandwidth/bw.h"
 #include "algorithms/lowend/lowend.h"
 #include "fileio.h"
@@ -118,45 +117,17 @@ void finishOutput(v3::Context& c, const AudioBuffer& orig, ExtractResult& res) {
 
 namespace {
 
-double parseTime(const std::string& t, bool& ok) {
-    // 秒 (小数可)、m:ss、h:mm:ss
-    double total = 0.0;
-    std::size_t start = 0;
-    int parts = 0;
-    ok = !t.empty();
-    while (ok && start <= t.size()) {
-        const std::size_t colon = t.find(':', start);
-        const std::string piece = t.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
-        char* end = nullptr;
-        const double v = std::strtod(piece.c_str(), &end);
-        if (piece.empty() || end != piece.c_str() + piece.size() || v < 0) ok = false;
-        total = total * 60.0 + v;
-        ++parts;
-        if (colon == std::string::npos) break;
-        start = colon + 1;
-    }
-    if (parts > 3) ok = false;
-    return total;
-}
-
-std::string trim(const std::string& s) {
-    const std::size_t a = s.find_first_not_of(" \t");
-    if (a == std::string::npos) return "";
-    return s.substr(a, s.find_last_not_of(" \t") - a + 1);
-}
 
 const char* modelName(WaveModel m) {
     switch (m) {
-    case WaveModel::Robust: return "Robust";
-    case WaveModel::Kalman: return "Kalman";
     case WaveModel::Nmf: return "NMF";
     case WaveModel::Spatial: return "Spatial";
-    case WaveModel::Ensemble: return "Ensemble";
-    case WaveModel::Surface: return "Surface";
-    case WaveModel::LowRank: return "Low-rank";
+    case WaveModel::Adaptive: return "Adaptive";
     default: return "v3";
     }
 }
+
+constexpr float kModelAlignShare = 0.58f;
 
 struct RcProgress {
     ProgressFn fn;
@@ -168,42 +139,11 @@ struct RcProgress {
 
 WaveModel waveModelFromInt(int value) {
     switch (value) {
-    case 1: case 3: case 7: case 9: case 10: case 13: return WaveModel::Robust;
-    case 2: return WaveModel::Kalman;
     case 4: return WaveModel::Nmf;
     case 5: return WaveModel::Spatial;
-    case 6: case 12: return WaveModel::Ensemble;
-    case 8: return WaveModel::Surface;
-    case 11: return WaveModel::LowRank;
+    case 1: case 2: case 3: case 6: case 7: case 8: case 9: case 10: case 11: case 12: case 13: case 14: return WaveModel::Adaptive;
     default: return WaveModel::V3;
     }
-}
-
-bool parseTimeSpans(const std::string& text, std::vector<std::pair<double, double>>& spans, std::string& error) {
-    spans.clear();
-    std::string item;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        const std::size_t sep = text.find_first_of(",;", start);
-        item = trim(text.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
-        if (!item.empty()) {
-            const std::size_t dash = item.find('-');
-            bool ok1 = false, ok2 = false;
-            double a = 0, b = 0;
-            if (dash != std::string::npos) {
-                a = parseTime(trim(item.substr(0, dash)), ok1);
-                b = parseTime(trim(item.substr(dash + 1)), ok2);
-            }
-            if (!ok1 || !ok2 || !(b > a)) {
-                error = "cannot read the vocal-free span \"" + item + "\" (write it like 0-10 or 2:00-2:08)";
-                return false;
-            }
-            spans.emplace_back(a, b);
-        }
-        if (sep == std::string::npos) break;
-        start = sep + 1;
-    }
-    return true;
 }
 
 std::string Alignment::debugString() const {
@@ -219,21 +159,6 @@ namespace {
 
 // By Waveform の代替モデル。位置合わせ (v3 の block 解析か GCC) -> エンジン -> 元の後処理 (Centralization / LPF / HPF / soft clip)。
 // 元実装にない処理なので、16-bit 入力でも丸めずに float で計算する。
-bool isAlgorithm(WaveModel m) {
-    return m == WaveModel::Surface || m == WaveModel::LowRank;
-}
-
-hp::Progress hpProgress(ProgressFn fn, void* user, float from, float to, bool& cancelled) {
-    log::Bar* bar = log::Bar::current();
-    return [fn, user, from, to, &cancelled, bar](double f, const std::string& what) {
-        if (bar) bar->update(f, what);
-        else log::status(1, false, "  %s | %s", log::progressBar(f).c_str(), what.c_str());
-        if (cancel::requested()) cancelled = true;
-        if (fn && !fn(from + (to - from) * static_cast<float>(f), user)) cancelled = true;
-        return !cancelled;
-    };
-}
-
 struct GccAligned {
     rc::Audio warped;
     std::vector<char> valid;
@@ -308,7 +233,7 @@ GccRun runGcc(const rc::Audio& mix, const rc::Audio& ref, int rate, std::size_t 
     std::string k;
     GccRun r;
     if (stepcache::enabled()) {
-        k = stepcache::key("gcc", {stepcache::hash(mix.v), stepcache::hash(ref.v), u(mix.channels), u(rate), u(static_cast<long long>(frames))});
+        k = stepcache::key("gcc", {stepcache::hash(mix.v), stepcache::hash(ref.v), u(mix.channels), u(rate), u(static_cast<long long>(frames)), u(2)});
         stepcache::Reader in;
         if (stepcache::load("gcc", stepcache::Source::Original, k, in)) {
             r.ok = in.i64() != 0;
@@ -349,15 +274,17 @@ GccRun runGcc(const rc::Audio& mix, const rc::Audio& ref, int rate, std::size_t 
 }
 
 struct XcorrRun {
+    bool reused = false;
     rc::Alignment a;
     rc::Audio warped;
     std::vector<char> valid;
 };
 
-XcorrRun runXcorr(const rc::Audio& mix, const rc::Audio& ref, int rate, const rc::Config& cfg) {
+XcorrRun runXcorr(const rc::Audio& mix, const rc::Audio& ref, int rate, const rc::Config& cfg, std::function<void(double)> sink) {
     log::Bar bar;
+    if (sink) bar.sink(std::move(sink));
     const std::string k = stepcache::key("xcorr", {stepcache::hash(mix.v), stepcache::hash(ref.v), u(mix.channels), u(rate),
-                                                   u(static_cast<long long>(mix.frames()))});
+                                                   u(static_cast<long long>(mix.frames())), u(2)});
     XcorrRun r;
     stepcache::Reader in;
     if (stepcache::load("xcorr", stepcache::Source::Original, k, in)) {
@@ -371,14 +298,15 @@ XcorrRun runXcorr(const rc::Audio& mix, const rc::Audio& ref, int rate, const rc
         r.valid = in.chars();
         if (in.ok()) {
             reused();
+            r.reused = true;
             return r;
         }
         r = XcorrRun{};
     }
-    bar.range(0.0, 0.85);
+    bar.range(0.0, 0.95);
     r.a = rc::estimateAlignment(mix, ref, rate, cfg);
     bar.range(0.0, 1.0);
-    bar.update(0.85, "lining the instrumental up");
+    bar.update(0.95, "lining the instrumental up");
     if (r.a.score >= cfg.minAlignmentScore) r.warped = rc::warpReference(ref, mix.frames(), r.a, cfg.sincTaps, r.valid);
     stepcache::Writer out;
     out.i64(r.a.mode);
@@ -393,68 +321,9 @@ XcorrRun runXcorr(const rc::Audio& mix, const rc::Audio& ref, int rate, const rc
     return r;
 }
 
-struct DenseRun {
-    rc::Audio warped;
-    hp::TimeMap map;
-};
-
-DenseRun runDense(const rc::Audio& mix, const rc::Audio& ref, int rate, const hp::Progress& progress, bool& cancelled) {
-    std::string k;
-    DenseRun r;
-    if (stepcache::enabled()) {
-        k = stepcache::key("dense", {stepcache::hash(mix.v), stepcache::hash(ref.v), u(mix.channels), u(rate)});
-        stepcache::Reader in;
-        if (stepcache::load("dense", stepcache::Source::Original, k, in)) {
-            r.warped = readAudio(in);
-            r.map.polarity = static_cast<int>(in.i64());
-            const long long stages = in.i64();
-            for (long long i = 0; i < stages && in.ok(); ++i) {
-                hp::SplineStage st;
-                st.knots = in.doubles();
-                st.coef = in.doubles();
-                st.start = in.f64();
-                st.end = in.f64();
-                r.map.stages.push_back(std::move(st));
-            }
-            if (in.ok()) {
-                reused();
-                return r;
-            }
-            r = DenseRun{};
-        }
-    }
-    r.warped = hp::alignDense(mix, ref, rate, r.map, progress, cancelled);
-    if (!cancelled && !k.empty()) {
-        stepcache::Writer out;
-        writeAudio(out, r.warped);
-        out.i64(r.map.polarity);
-        out.i64(static_cast<long long>(r.map.stages.size()));
-        for (const hp::SplineStage& st : r.map.stages) {
-            out.doubles(st.knots);
-            out.doubles(st.coef);
-            out.f64(st.start);
-            out.f64(st.end);
-        }
-        stepcache::save("dense", stepcache::Source::Original, k, out);
-    }
-    return r;
-}
-
-std::string denseInfo(const hp::TimeMap& map, std::size_t frames, int rate) {
-    const double sr = static_cast<double>(rate);
-    const double end = static_cast<double>(frames > 0 ? frames - 1 : 0);
-    const double d0 = map.positionAt(0.0, sr), d1 = map.positionAt(end, sr) - end;
-    log::detail("  delay %.3f samples at the start, %.3f at the end, %zu stages, phase %s",
-                d0, d1, map.stages.size(), map.polarity < 0 ? "inverted" : "normal");
-    char buf[160];
-    std::snprintf(buf, sizeof buf, "align:dense start:%.3f end:%.3f phase:%d", d0, d1, map.polarity < 0 ? 1 : 0);
-    return buf;
-}
-
 const char* alignSuffix(WaveAlign a) {
     switch (a) {
     case WaveAlign::Gcc: return " (cross-correlation alignment)";
-    case WaveAlign::Dense: return " (dense time map)";
     default: return "";
     }
 }
@@ -467,36 +336,22 @@ AudioBuffer bufferOf(const rc::Audio& a, int rate) {
     return b;
 }
 
-std::string slug(const std::string& name) {
-    std::string out = "_";
-    for (char ch : name) out += (ch == ' ' || ch == '-') ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return out;
-}
+constexpr int kAutoWaveFft = 8192;
 
 ExtractResult extractModel(const AudioBuffer& orig, const AudioBuffer& inst, const Settings& settings,
                            v3::Context& c, ExtractResult& res, ProgressFn progress, void* progressUser) {
     const WaveModel model = settings.waveModel;
-    const bool algorithm = isAlgorithm(model);
     const std::string name = modelName(model);
     rc::Config cfg;
-    if (settings.waveFft > 0 && settings.mergeMode == MergeMode::ByWaveform) {
-        cfg.nFft = settings.waveFft;
-        cfg.hop = settings.waveFft / 4;
+    if (settings.mergeMode == MergeMode::ByWaveform) {
+        cfg.nFft = settings.waveFft > 0 ? settings.waveFft : kAutoWaveFft;
+        cfg.hop = cfg.nFft / 4;
     }
     std::string err;
-    if (!algorithm && !parseTimeSpans(settings.fitSpans, cfg.fitSpans, err)) {
-        res.error = err;
-        return res;
-    }
     const int ch = orig.channels, rate = orig.sampleRate;
     const std::size_t frames = orig.frames();
     const float from = c.progressFrom;
     const WaveAlign align = settings.waveAlign;
-    if (ch != 2 && (algorithm || align == WaveAlign::Dense)) {
-        res.error = algorithm ? name + ": this algorithm needs a stereo original and instrumental"
-                              : "the dense time map needs a stereo original and instrumental";
-        return res;
-    }
 
     rc::Audio mix;
     mix.channels = ch;
@@ -507,10 +362,6 @@ ExtractResult extractModel(const AudioBuffer& orig, const AudioBuffer& inst, con
     float engineFrom = from;
     std::string alignInfo;
     const bool keepRaw = (settings.saveMask & kSaveRaw) != 0;
-    const bool keepMembers = (settings.saveMask & kSaveMembers) != 0;
-    cfg.keepMembers = keepMembers;
-    std::vector<std::pair<std::string, AudioBuffer>> members;
-    const bool prealign = algorithm;
     rc::Alignment cachedAlign;
     bool haveCachedAlign = false;
 
@@ -542,85 +393,33 @@ ExtractResult extractModel(const AudioBuffer& orig, const AudioBuffer& inst, con
     };
 
     if (align == WaveAlign::Gcc) {
-        if (prealign) {
-            log::Stage st("cross-correlation alignment");
-            rc::Audio raw;
-            raw.channels = ch;
-            raw.v = inst.samples;
-            const auto run = runGcc(mix, raw, rate, frames);
-            if (!run.ok) {
-                st.fail();
-                res.error = run.error;
-                return res;
-            }
-            const GccAligned& g = run.g;
-            ref = g.warped;
-            char buf[200];
-            std::snprintf(buf, sizeof buf, "align:gcc ofs:%.3f drift:%.3fppm score:%.3f phase:%d",
-                          -g.a.offset, -g.a.slope * 1e6, g.a.score, g.inverted ? 1 : 0);
-            alignInfo = buf;
-            res.alignment.offset = static_cast<int>(std::lround(-g.a.offset));
-            res.alignment.inverted = g.inverted;
-            engineFrom = from + (1.0f - from) * 0.1f;
-            cfg.alignment = 0;
-            valid = g.valid;
-        } else {
-            ref.v = inst.samples;
-            if (stepcache::enabled() && mix.frames() > static_cast<std::size_t>(cfg.nFft) * 2) {
-                log::Stage st("cross-correlation alignment");
-                cfg.alignment = 1;
-                XcorrRun run = runXcorr(mix, ref, rate, cfg);
-                if (run.a.score < cfg.minAlignmentScore) {
-                    char msg[200];
-                    std::snprintf(msg, sizeof msg, "the alignment confidence %.3f is below %.3f; the instrumental may not match this original",
-                                  run.a.score, cfg.minAlignmentScore);
-                    st.fail();
-                    res.error = name + ": " + msg;
-                    return res;
-                }
-                log::detail("  cross-correlation: offset %.3f samples, drift %+.3f ppm, score %.3f, %d anchors (spread %.3f)",
-                            -run.a.offset, -run.a.slope * 1e6, run.a.score, run.a.anchors, run.a.anchorMad);
-                ref = std::move(run.warped);
-                valid = std::move(run.valid);
-                cachedAlign = run.a;
-                haveCachedAlign = true;
-                cfg.alignment = 0;
-            } else {
-                cfg.alignment = 1;
-            }
-        }
-    } else if (align == WaveAlign::Dense) {
         ref.v = inst.samples;
-        log::Stage st("dense time map");
-        log::Bar bar;
-        const float to = from + (1.0f - from) * 0.3f;
-        bool cancelled = false;
-        hp::TimeMap map;
-        try {
-            const auto run = runDense(mix, ref, rate, hpProgress(progress, progressUser, from, to, cancelled), cancelled);
-            ref = run.warped;
-            map = run.map;
-        } catch (const std::exception& e) {
-            log::clearStatus(1);
-            st.fail();
-            if (cancel::requested()) {
-                res.cancelled = true;
+        if (stepcache::enabled() && mix.frames() > static_cast<std::size_t>(cfg.nFft) * 2) {
+            log::Stage st("cross-correlation alignment");
+            cfg.alignment = 1;
+            const float alignTo = from + (0.97f - from) * kModelAlignShare;
+            XcorrRun run = runXcorr(mix, ref, rate, cfg, [&](double f) {
+                if (progress) progress(from + (alignTo - from) * static_cast<float>(f), progressUser);
+            });
+            engineFrom = run.reused ? from : alignTo;
+            if (run.a.score < cfg.minAlignmentScore) {
+                char msg[200];
+                std::snprintf(msg, sizeof msg, "the alignment confidence %.3f is below %.3f; the instrumental may not match this original",
+                              run.a.score, cfg.minAlignmentScore);
+                st.fail();
+                res.error = name + ": " + msg;
                 return res;
             }
-            log::error(std::string("dense time map: ") + e.what(), log::lastThrowTrace());
-            res.error = std::string("dense time map: ") + e.what();
-            return res;
+            log::detail("  cross-correlation: offset %.3f samples, drift %+.3f ppm, score %.3f, %d anchors (spread %.3f)",
+                        -run.a.offset, -run.a.slope * 1e6, run.a.score, run.a.anchors, run.a.anchorMad);
+            ref = std::move(run.warped);
+            valid = std::move(run.valid);
+            cachedAlign = run.a;
+            haveCachedAlign = true;
+            cfg.alignment = 0;
+        } else {
+            cfg.alignment = 1;
         }
-        log::clearStatus(1);
-        if (cancelled) {
-            res.cancelled = true;
-            return res;
-        }
-        alignInfo = denseInfo(map, frames, rate);
-        res.alignment.inverted = map.polarity < 0;
-        cfg.alignment = 0;
-        valid.assign(frames, 1);
-        engineFrom = to;
     } else if (!alignV3()) {
         res.cancelled = true;
         return res;
@@ -631,77 +430,47 @@ ExtractResult extractModel(const AudioBuffer& orig, const AudioBuffer& inst, con
     bool cancelled = false;
     log::Stage modelStage(name + " algorithm" + alignSuffix(align));
     log::Bar modelBar;
-    if (algorithm) {
-        const hp::Method method = model == WaveModel::Surface ? hp::Method::Surface : hp::Method::LowRank;
-        hp::Result r;
-        try {
-            r = hp::separate(mix, ref, rate, {method}, true, hpProgress(progress, progressUser, engineFrom, 0.97f, cancelled), settings.waveFft);
-        } catch (const std::exception& e) {
-            log::clearStatus(1);
-            modelStage.fail();
-            if (cancel::requested()) {
-                res.cancelled = true;
-                return res;
-            }
-            log::error(name + ": " + e.what(), log::lastThrowTrace());
-            res.error = name + ": " + e.what();
-            return res;
-        }
-        log::clearStatus(1);
-        if (cancelled || r.cancelled || r.residuals.empty()) {
-            res.cancelled = true;
-            return res;
-        }
-        log::detail("  allpass order %d at %.2f Hz, delay %.3f samples, gain %.4f",
-                    r.phase.order, r.phase.breakHz, r.phase.delay, r.phase.gain);
-        res.alignment.gain = static_cast<float>(r.phase.gain);
-        std::snprintf(buf, sizeof buf, "algorithm:%s %s allpass:%.2fHz delay:%.3f gain:%.4f", name.c_str(), alignInfo.c_str(),
-                      r.phase.breakHz, r.phase.delay, r.phase.gain);
-        estimate = std::move(r.residuals.front().second);
-    } else {
-        static const rc::Method methods[] = {rc::Method::Hammerstein, rc::Method::Hammerstein, rc::Method::Kalman, rc::Method::Hammerstein,
-                                             rc::Method::Nmf, rc::Method::Spatial, rc::Method::Ensemble};
-        const rc::Method method = methods[static_cast<int>(model)];
-        RcProgress rp{progress, progressUser, engineFrom, 0.97f};
-        rc::Result r;
-        try {
-            r = rc::separate(mix, ref, valid, rate, cfg, method, [&](double f) {
-                if (rp.fn && !rp.fn(static_cast<float>(rp.from + (rp.to - rp.from) * f), rp.user)) cancelled = true;
-                return !cancelled;
-            });
-        } catch (const std::exception& e) {
-            r.error = e.what();
-            if (!cancel::requested()) log::error(name + ": " + e.what(), log::lastThrowTrace());
-        }
-        if (cancel::requested()) {
-            res.cancelled = true;
-            return res;
-        }
-        if (cancelled) {
-            res.cancelled = true;
-            return res;
-        }
-        if (!r.error.empty()) {
-            res.error = name + ": " + r.error;
-            return res;
-        }
-        if (cfg.alignment == 1 || haveCachedAlign) {
-            const rc::Alignment& al = haveCachedAlign ? cachedAlign : r.alignment;
-            std::snprintf(buf, sizeof buf, "align:gcc ofs:%.3f drift:%.3fppm score:%.3f anchors:%d",
-                          -al.offset, -al.slope * 1e6, al.score, al.anchors);
-            alignInfo = buf;
-            res.alignment.offset = static_cast<int>(std::lround(-al.offset));
-        }
-        std::snprintf(buf, sizeof buf, "algorithm:%s %s calib:%d frames coherence:%.3f%s%s", name.c_str(),
-                      alignInfo.c_str(), r.calibration.frames, r.calibration.medianCoherence,
-                      r.calibration.hasNonlinear ? (r.calibration.nonlinearAccepted ? " nonlinear:accepted" : " nonlinear:rejected") : "",
-                      cfg.fitSpans.empty() ? "" : " spans:yes");
-        estimate = std::move(r.estimate);
-        for (auto& [memberName, audio] : r.members) members.emplace_back(slug(memberName), bufferOf(audio, rate));
+    const rc::Method method = rc::Method::Adaptive;
+    RcProgress rp{progress, progressUser, engineFrom, 0.97f};
+    rc::Result r;
+    try {
+        double shown = 0.0;
+        std::mutex shownLock;
+        r = rc::separate(mix, ref, valid, rate, cfg, method, [&](double f) {
+            std::lock_guard<std::mutex> g(shownLock);
+            shown = std::max(shown, f);
+            if (rp.fn && !rp.fn(static_cast<float>(rp.from + (rp.to - rp.from) * shown), rp.user)) cancelled = true;
+            return !cancelled;
+        });
+    } catch (const std::exception& e) {
+        r.error = e.what();
+        if (!cancel::requested()) log::error(name + ": " + e.what(), log::lastThrowTrace());
     }
+    if (cancel::requested()) {
+        res.cancelled = true;
+        return res;
+    }
+    if (cancelled) {
+        res.cancelled = true;
+        return res;
+    }
+    if (!r.error.empty()) {
+        res.error = name + ": " + r.error;
+        return res;
+    }
+    if (cfg.alignment == 1 || haveCachedAlign) {
+        const rc::Alignment& al = haveCachedAlign ? cachedAlign : r.alignment;
+        std::snprintf(buf, sizeof buf, "align:gcc ofs:%.3f drift:%.3fppm score:%.3f anchors:%d",
+                      -al.offset, -al.slope * 1e6, al.score, al.anchors);
+        alignInfo = buf;
+        res.alignment.offset = static_cast<int>(std::lround(-al.offset));
+    }
+    std::snprintf(buf, sizeof buf, "algorithm:%s %s calib:%d frames coherence:%.3f%s", name.c_str(),
+                  alignInfo.c_str(), r.calibration.frames, r.calibration.medianCoherence,
+                  r.calibration.hasNonlinear ? (r.calibration.nonlinearAccepted ? " nonlinear:accepted" : " nonlinear:rejected") : "");
+    estimate = std::move(r.estimate);
     res.alignment.model = buf;
     if (keepRaw) res.extras.emplace_back("_raw", bufferOf(estimate, rate));
-    for (auto& m : members) res.extras.push_back(std::move(m));
 
     // 元の後処理を通して書き出す。
     v3::Context post;
@@ -775,45 +544,6 @@ ExtractResult extractAlignedPair(const AudioBuffer& orig, const AudioBuffer& ins
         std::snprintf(buf, sizeof buf, "pair align:gcc ofs:%.3f drift:%.3fppm score:%.3f phase:%d",
                       -g.a.offset, -g.a.slope * 1e6, g.a.score, g.inverted ? 1 : 0);
         res.alignment.model = buf;
-    } else if (settings.waveAlign == WaveAlign::Dense) {
-        log::Stage st("dense time map");
-        log::Bar bar;
-        if (ch != 2) {
-            st.fail();
-            res.error = "the dense time map needs a stereo original and instrumental";
-            return res;
-        }
-        rc::Audio mix, ref;
-        mix.channels = ref.channels = ch;
-        mix.v = orig.samples;
-        ref.v = inst.samples;
-        bool cancelled = false;
-        hp::TimeMap map;
-        rc::Audio warped;
-        try {
-            const auto run = runDense(mix, ref, orig.sampleRate, hpProgress(progress, progressUser, c.progressFrom, 0.97f, cancelled), cancelled);
-            warped = run.warped;
-            map = run.map;
-        } catch (const std::exception& e) {
-            log::clearStatus(1);
-            st.fail();
-            if (cancel::requested()) {
-                res.cancelled = true;
-                return res;
-            }
-            log::error(std::string("dense time map: ") + e.what(), log::lastThrowTrace());
-            res.error = std::string("dense time map: ") + e.what();
-            return res;
-        }
-        log::clearStatus(1);
-        if (cancelled) {
-            res.cancelled = true;
-            return res;
-        }
-        out = std::move(warped.v);
-        covered = frames;
-        res.alignment.inverted = map.polarity < 0;
-        res.alignment.model = "pair " + denseInfo(map, frames, orig.sampleRate);
     } else {
         // v3 の解析と block ごとの drift 探索。代替モデルと同じく、減算の代わりに位置を合わせたインストを集める。
         // 抽出はしないので、抽出方式の設定に関係なく By Waveform の探索 (oversampling も含む) で揃える。
@@ -1037,11 +767,8 @@ ExtractResult extract(const AudioBuffer& original,
     AudioBuffer prealigned;
     if (settings.mergeMode == MergeMode::ByFrequency && settings.freqModel == 0 && settings.waveAlign != WaveAlign::V3Block &&
         settings.outputKind == OutputKind::Vocal) {
-        const bool dense = settings.waveAlign == WaveAlign::Dense;
-        if (dense && ch != 2) {
-            log::warn("  the dense time map needs a stereo original and instrumental; using Utagoe v3 analysis");
-        } else {
-            log::Stage ls(dense ? "dense time map" : "cross-correlation alignment");
+        {
+            log::Stage ls("cross-correlation alignment");
             log::Bar bar;
             rc::Audio mixA, refA;
             mixA.channels = refA.channels = ch;
@@ -1049,22 +776,12 @@ ExtractResult extract(const AudioBuffer& original,
             refA.v = instPtr->samples;
             bool cancelled = false;
             bool ok = true;
-            if (dense) {
-                try {
-                    refA = runDense(mixA, refA, rate, hpProgress(progress, progressUser, 0.0f, 0.1f, cancelled), cancelled).warped;
-                } catch (const std::exception& e) {
-                    if (!cancel::requested()) log::warn("  dense time map failed (%s); using Utagoe v3 analysis", e.what());
-                    ok = false;
-                }
-                log::clearStatus(1);
+            const auto run = runGcc(mixA, refA, rate, src.frames());
+            if (run.ok) {
+                refA = run.g.warped;
             } else {
-                const auto run = runGcc(mixA, refA, rate, src.frames());
-                if (run.ok) {
-                    refA = run.g.warped;
-                } else {
-                    log::warn("  cross-correlation alignment failed (%s); using Utagoe v3 analysis", run.error.c_str());
-                    ok = false;
-                }
+                log::warn("  cross-correlation alignment failed (%s); using Utagoe v3 analysis", run.error.c_str());
+                ok = false;
             }
             if (cancelled) {
                 res.cancelled = true;

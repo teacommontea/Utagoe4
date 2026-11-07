@@ -7,7 +7,6 @@
 #include "freq_engine.h"
 #include "../src/gpu.h"
 #include "../src/log.h"
-#include "../src/algorithms/hardpair/hp.h"
 #include "../src/algorithms/bandwidth/bw.h"
 #include "../src/algorithms/lowend/lowend.h"
 #include "utagoe.h"
@@ -467,13 +466,6 @@ void testGpu() {
 void testWaveModels() {
     say("By Waveform models\n");
 
-    std::vector<std::pair<double, double>> spans;
-    std::string err;
-    check(parseTimeSpans("0-10, 2:00-2:08.5; 1:00:00-1:00:05", spans, err) && spans.size() == 3 &&
-          spans[1].first == 120.0 && spans[1].second == 128.5 && spans[2].first == 3600.0, "vocal-free spans parse");
-    check(parseTimeSpans("", spans, err) && spans.empty(), "empty spans mean the whole song");
-    check(!parseTimeSpans("10-5", spans, err) && !parseTimeSpans("abc", spans, err), "bad spans are rejected");
-
     const int rate = 44100;
     const std::size_t frames = static_cast<std::size_t>(rate) * 12;
     const int delay = 523;
@@ -524,10 +516,10 @@ void testWaveModels() {
     const double v3snr = v3r ? vocalSnr(v3r) : -999;
     say("    %-12s %-8s vocal SNR %6.1f dB %s\n", "v3", "", v3snr, v3r.alignment.debugString().c_str());
 
-    const WaveModel models[] = {WaveModel::Robust, WaveModel::Kalman, WaveModel::Nmf, WaveModel::Spatial, WaveModel::Ensemble};
-    const char* names[] = {"Robust", "Kalman", "NMF", "Spatial", "Ensemble"};
+    const WaveModel models[] = {WaveModel::Adaptive, WaveModel::Nmf, WaveModel::Spatial};
+    const char* names[] = {"Adaptive", "NMF", "Spatial"};
     for (int a = 0; a < 2; ++a) {
-        for (int m = 0; m < 5; ++m) {
+        for (int m = 0; m < 3; ++m) {
             Settings s = base;
             s.waveModel = models[m];
             s.waveAlign = a == 0 ? WaveAlign::V3Block : WaveAlign::Gcc;
@@ -542,45 +534,22 @@ void testWaveModels() {
             std::snprintf(what, sizeof what, "%s (%s) runs and gives finite full-length output", names[m], a == 0 ? "v3 align" : "GCC");
             check(finite, what);
             // 位相の合う減算系のモデルは、EQ の違う組で v3 の単純な減算より良くなるはず。
-            if (m <= 1 || m == 4) {
+            if (m == 0) {
                 std::snprintf(what, sizeof what, "%s (%s) beats v3 on an EQ'd instrumental", names[m], a == 0 ? "v3 align" : "GCC");
                 check(db > v3snr + 6.0, what);
             }
         }
     }
 
-    const WaveModel algorithms[] = {WaveModel::Surface, WaveModel::LowRank};
-    const char* algorithmNames[] = {"Surface", "Low-rank"};
-    const WaveAlign aligns[] = {WaveAlign::Dense, WaveAlign::V3Block, WaveAlign::Gcc};
-    const char* alignNames[] = {"dense", "v3 align", "GCC"};
-    for (int a = 0; a < 3; ++a) {
-        for (int m = 0; m < 2; ++m) {
-            Settings s = base;
-            s.waveModel = algorithms[m];
-            s.waveAlign = aligns[a];
-            const ExtractResult r = extract(orig, inst, s, false);
-            bool finite = static_cast<bool>(r) && r.vocal.samples.size() == orig.samples.size();
-            if (finite)
-                for (float v : r.vocal.samples) finite = finite && std::isfinite(v);
-            const double db = finite ? vocalSnr(r) : -999;
-            say("    %-12s %-8s vocal SNR %6.1f dB %s%s\n", algorithmNames[m], alignNames[a], db,
-                r.alignment.debugString().c_str(), r ? "" : (" error: " + r.error).c_str());
-            char what[96];
-            std::snprintf(what, sizeof what, "%s (%s) runs and gives finite full-length output", algorithmNames[m], alignNames[a]);
-            check(finite, what);
-            std::snprintf(what, sizeof what, "%s (%s) beats v3 on an EQ'd instrumental", algorithmNames[m], alignNames[a]);
-            check(db > v3snr, what);
-        }
-    }
     {
         Settings s = base;
-        s.waveModel = WaveModel::Robust;
-        s.waveAlign = WaveAlign::Dense;
+        s.waveModel = WaveModel::Adaptive;
+        s.waveAlign = WaveAlign::Gcc;
         const ExtractResult r = extract(orig, inst, s, false);
         const double db = r ? vocalSnr(r) : -999;
-        say("    %-12s %-8s vocal SNR %6.1f dB %s%s\n", "Robust", "dense", db, r.alignment.debugString().c_str(),
+        say("    %-12s %-8s vocal SNR %6.1f dB %s%s\n", "Adaptive", "GCC map", db, r.alignment.debugString().c_str(),
             r ? "" : (" error: " + r.error).c_str());
-        check(r && db > v3snr + 6.0, "Robust (dense) beats v3 on an EQ'd instrumental");
+        check(r && db > v3snr + 6.0, "Adaptive (cross-correlation time map) beats v3 on an EQ'd instrumental");
         s.outputKind = OutputKind::AlignedPair;
         const ExtractResult p = extract(orig, inst, s, false);
         double e = 0, sig = 0;
@@ -593,8 +562,8 @@ void testWaveModels() {
                     e += d * d;
                 }
         const double pairDb = 10 * std::log10(std::max(sig, 1e-30) / std::max(e, 1e-30));
-        say("    aligned pair (dense): instrumental match %.1f dB %s\n", pairDb, p.alignment.debugString().c_str());
-        check(p && pairDb > 15.0, "aligned pair with the dense time map lines up the instrumental");
+        say("    aligned pair (cross-correlation): instrumental match %.1f dB %s\n", pairDb, p.alignment.debugString().c_str());
+        check(p && pairDb > 15.0, "aligned pair with cross-correlation lines up the instrumental");
         AudioBuffer monoOrig, monoInst;
         monoOrig.sampleRate = monoInst.sampleRate = rate;
         monoOrig.channels = monoInst.channels = 1;
@@ -605,21 +574,14 @@ void testWaveModels() {
             monoInst.samples[f] = inst.samples[f * 2];
         }
         Settings ms = base;
-        ms.waveModel = WaveModel::Surface;
+        ms.waveModel = WaveModel::Adaptive;
+        ms.waveAlign = WaveAlign::Gcc;
         const ExtractResult mr = extract(monoOrig, monoInst, ms, false);
-        check(!mr && mr.error.find("stereo") != std::string::npos, "the algorithms report that they need stereo input");
+        bool monoFinite = static_cast<bool>(mr) && mr.vocal.samples.size() == monoOrig.samples.size();
+        if (monoFinite)
+            for (float v : mr.vocal.samples) monoFinite = monoFinite && std::isfinite(v);
+        check(monoFinite, "cross-correlation alignment works on a mono original and instrumental");
     }
-
-    // 声の無い区間を指定すると、その区間だけで較正する。
-    Settings s = base;
-    s.waveModel = WaveModel::Robust;
-    s.waveAlign = WaveAlign::Gcc;
-    s.fitSpans = "0-1.9";
-    const ExtractResult sp = extract(orig, inst, s, false);
-    say("    Robust with span 0-1.9: vocal SNR %.1f dB %s\n", sp ? vocalSnr(sp) : -999.0, sp.alignment.debugString().c_str());
-    check(sp && sp.alignment.model.find("spans:yes") != std::string::npos, "vocal-free span is used for calibration");
-    s.fitSpans = "oops";
-    check(!extract(orig, inst, s, false) && !extract(orig, inst, s, false).error.empty(), "a bad span is reported, not ignored");
 }
 
 // stack trace は関数名まで出る。例外は投げた位置の stack が残る。
@@ -1172,9 +1134,8 @@ void testSettingsRoundTrip() {
     a.saveMask     = kSaveDefault | kSaveRaw;
     a.outputFolder = "C:/Users/someone/Music/歌声 Utagoe";
     a.appIcon      = "rainbow";
-    a.waveModel    = WaveModel::Kalman;
+    a.waveModel    = WaveModel::Adaptive;
     a.waveAlign    = WaveAlign::Gcc;
-    a.fitSpans     = "0-10, 2:00-2:08";
     a.waveFft      = 4096;
 
     const std::string path = tempPath("settings.ini");
@@ -1189,7 +1150,7 @@ void testSettingsRoundTrip() {
           "round-trips exactly");
     check(b.outputFormat == a.outputFormat && b.outputDepth == a.outputDepth &&
           b.outputBitrate == a.outputBitrate && b.outputKind == a.outputKind && b.saveMask == a.saveMask && b.outputFolder == a.outputFolder && b.appIcon == a.appIcon, "output settings round-trip");
-    check(b.waveModel == a.waveModel && b.waveAlign == a.waveAlign && b.fitSpans == a.fitSpans && b.waveFft == 4096,
+    check(b.waveModel == a.waveModel && b.waveAlign == a.waveAlign && b.waveFft == 4096,
           "waveform model settings round-trip");
 
     Settings f;
@@ -1439,7 +1400,7 @@ void testIntermediates() {
     if (rc != 0) say("    error: %s\n", e);
     check(rc == 0, "extraction with every intermediate succeeds");
     const std::string stem = outPath.substr(0, outPath.size() - 4);
-    const std::vector<std::string> expected = {outPath, stem + "_raw.wav", stem + "_robust.wav", stem + "_kalman.wav", stem + "_main.wav", stem + "_inst.wav"};
+    const std::vector<std::string> expected = {outPath, stem + "_raw.wav", stem + "_main.wav", stem + "_inst.wav"};
     const std::string written = res.written;
     bool all = true;
     for (const std::string& p : expected) {
@@ -1447,7 +1408,7 @@ void testIntermediates() {
         if (!there) say("    missing %s\n", p.c_str());
         all = all && there;
     }
-    check(all, "the main vocal, the vocal before post-processing, the ensemble members and the aligned pair are written and reported");
+    check(all, "the main vocal, the vocal before post-processing and the aligned pair are written and reported; an old Ensemble setting runs as Adaptive");
     AudioBuffer mainOut, rawOut;
     const bool read = decodeAudio(outPath, mainOut, nullptr, err) && decodeAudio(stem + "_raw.wav", rawOut, nullptr, err);
     double diff = 0.0;

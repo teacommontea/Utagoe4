@@ -388,15 +388,29 @@ void Bar::range(double from, double to) {
     to_ = std::clamp(to, from_, 1.0);
 }
 
+void Bar::sink(std::function<void(double)> fn) {
+    std::lock_guard<std::mutex> g(lock_);
+    sink_ = std::move(fn);
+}
+
 void Bar::update(double fraction, const std::string& what) {
     std::string label;
     double f;
+    std::function<void(double)> out;
     {
         std::lock_guard<std::mutex> g(lock_);
         f = std::max(shown_, from_ + (to_ - from_) * std::clamp(fraction, 0.0, 1.0));
         shown_ = f;
         if (!what.empty()) what_ = what;
         label = what_.empty() ? std::string() : " | " + what_;
+        out = sink_;
+    }
+    if (out) {
+        std::lock_guard<std::mutex> g(sinkLock_);
+        if (f > sent_) {
+            sent_ = f;
+            out(f);
+        }
     }
     status(id_, false, "  %s%s | %s elapsed | ~%s left", progressBar(f).c_str(), label.c_str(),
            clock(eta_.elapsed()).c_str(), clock(eta_.remaining(f)).c_str());

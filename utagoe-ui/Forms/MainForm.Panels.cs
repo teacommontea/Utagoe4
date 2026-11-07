@@ -17,7 +17,7 @@ internal sealed partial class MainForm
     private AboutForm? _aboutForm;
     private VclGroupBox? _settingsFrame;
     private VclGroupBox? _infoFrame;
-    private InfoPane? _infoPane;
+    private FaqView? _infoPane;
     private Rectangle _mainFrameBounds;   // 最大化中に main window の中身を囲む枠 (form に直接描く)
     private bool _docked, _dockBuilt, _dockApplied;
     private bool _settingsWasOpen, _terminalWasOpen;
@@ -28,17 +28,11 @@ internal sealed partial class MainForm
     // 最大化したときの拡大の上限。大きすぎると読みにくいので 1.5 倍まで。余った高さは terminal に回す。
     private const float MaxZoom = 1.5f;
 
-    private BitBtn? _resetBtn;
     private ResultsPanel? _results;
     private List<string> _lastOutputs = new();
 
     private void InitPanels()
     {
-        // 最大化中だけ出す Reset (Help... の位置)。Settings と terminal は画面に出ているので、その 2 つの button は隠す。
-        _resetBtn = Element.Button(() => Messages.Reset, HelpBtn.Bounds, HelpBtn.TabIndex, "reset");
-        _resetBtn.Visible = false;
-        _resetBtn.Click += (_, _) => (_docked ? _dockSettings : _settingsForm)?.ResetToDefaults();
-        Controls.Add(_resetBtn);
         _mainArea = ClientSize;
         _mainZoom = new UiZoom(this);
         Paint += PaintMainFrame;
@@ -154,7 +148,7 @@ internal sealed partial class MainForm
         f.Show();
         _dockSettings = f;
 
-        _infoPane = Element.Info(Messages.Welcome);
+        _infoPane = Element.Faq();
         _infoFrame = Element.Group(() => Messages.InfoPanel, Rectangle.Empty, 0);
         _infoFrame.Controls.Add(_infoPane);
 
@@ -204,11 +198,10 @@ internal sealed partial class MainForm
 
         SuspendLayout();
         SetBitBtn.Visible = HelpBtn.Visible = false;
-        if (_resetBtn != null) _resetBtn.Visible = true;
         LayoutDocked(ClientSize, applyMain: true);
         foreach (var c in DockPanels()) c.Visible = true;
-        // 最大化中は、見出しの link の説明を popup ではなくこの欄に出す。
-        HelpLinks.Sink = text => _infoPane?.ShowText(text);
+        HelpLinks.Docked = true;
+        _infoPane?.ShowContents();
         ResumeLayout(true);
     }
 
@@ -231,13 +224,12 @@ internal sealed partial class MainForm
     private void UndockAll()
     {
         _docked = false;
-        HelpLinks.Sink = null;
+        HelpLinks.Docked = false;
         SuspendLayout();
         foreach (var c in DockPanels()) c.Visible = false;
         _mainFrameBounds = Rectangle.Empty;
         _mainContent = Rectangle.Empty;
         SetBitBtn.Visible = HelpBtn.Visible = true;
-        if (_resetBtn != null) _resetBtn.Visible = false;
         _mainZoom?.Apply(1f, resizeRoot: false);
         ResumeLayout(true);
         if (_settingsWasOpen && _settingsForm is { IsDisposed: false } s)

@@ -49,9 +49,8 @@ internal static class Messages
         "Methods (Settings > Processing Method):",
         "  Frequency        works in the spectrum; forgiving when the two versions differ slightly.",
         "  Waveform         subtracts the waveform; cleanest when the instrumental matches exactly.",
-        "                   Settings > Waveform Algorithm offers algorithms for remasters (EQ, stereo, saturation).",
-        "If the result still contains backing: try Waveform with Auto or Robust, or mark vocal-free",
-        "passages (e.g. the intro) in Settings > Waveform Algorithm.",
+        "                   Settings > Waveform Algorithm offers Adaptive, for remasters (EQ, stereo, saturation, changes over time).",
+        "If the result still contains backing: try Waveform with Adaptive.",
         "Processing writes stages, timings and decisions to this terminal; errors include a stack trace."
     );
     // drop されたものが音声ファイルでない場合のメッセージ。元は「WAVE File をドロップしてください。」。
@@ -74,49 +73,45 @@ internal static class Messages
 
     public static string ModelTab => L.T("Waveform Algorithm");
     public static string MainPage => L.T("Main");
+    public static string AddVersions => L.T("Add...");
+    public static string RemoveVersions => L.T("Remove");
     public static string UseMethod => L.T("Use this method");
     public static string FreqModelGroup => L.T("Frequency Algorithm");
     public static string[] FreqModelNames => L.A(
-        "Utagoe v3 (frequency comparison)",
-        "NMF: phase-independent (may dull vocals)",
-        "Spatial: stereo image (may dull vocals)"
+        "Utagoe v3",
+        "NMF",
+        "Spatial"
     );
     public static string ModelGroup => L.T("Waveform Processing Algorithm");
-    public static readonly int[] ModelOrder = { 0, 1, 2, 6, 8, 11 };
+    public static readonly int[] ModelOrder = { 0, 14 };
     public static string[] ModelNames => L.A(
-        "Utagoe v3 (time-domain subtraction)",
-        "Robust: level, EQ, polarity, stereo, saturation",
-        "Kalman: slowly changing level/EQ",
-        "Ensemble: consensus of three",
-        "Surface: smooth time-varying EQ/phase",
-        "Low-rank: structured remaster changes"
+        "Utagoe v3",
+        "Adaptive"
     );
     public readonly record struct AlgoStats(double Sdr, double Sir, double Sar);
     public static readonly AlgoStats?[] ModelStats =
     {
         new(-2.75, 2.93, 1.03), new(-2.31, 1.66, 1.96), new(-2.00, 1.93, 1.46), new(-2.21, 1.66, 2.08), null, null, new(-2.08, 1.71, 2.09),
         new(-2.67, 1.88, 1.30), new(-2.55, 1.80, 1.38), new(-2.63, 1.20, 1.78), new(-2.47, 1.65, 2.09), new(-2.52, 1.92, 1.35), new(-2.30, 1.74, 1.86), new(-2.10, 1.77, 2.16),
+        null,
     };
     public static readonly AlgoStats?[] FreqStats = { new(-2.39, 2.65, 0.64), new(0.01, -0.19, 1.80), new(-5.12, -3.69, 2.91) };
     public static string AlignGroup => L.T("Alignment");
     public static string LevelGroup => L.T("Instrumental Level Adjustment");
-    public static readonly string[] ModelShortNames = { "v3", "Robust", "Kalman", "Robust", "NMF", "Spatial", "Ensemble", "Robust", "Surface", "Robust", "Robust", "Low-rank", "Ensemble", "Robust" };
-    public static string[] AlignNames => L.A( "Utagoe v3 analysis", "Cross-correlation", "Dense time map"
+    public static string[] AlignNames => L.A( "Utagoe v3 analysis", "Cross-correlation"
     );
-    public static string SpansGroup => L.T("Vocal-Free Passages");
     public static string MatchBandwidth => L.T("Match lowest bandwidth");
     public static string MatchLowEnd => L.T("Match low end");
     public static string RemoveSubsonic => L.T("Remove sub-bass rumble (below 20 Hz)");
     public static string FftGroup => L.T("Frequency Resolution");
     public static readonly int[] FftValues = { 0, 1024, 2048, 4096, 8192 };
     public static string[] FftNames => new[] { L.T("Automatic"), "1024", "2048", "4096", "8192" };
-    public static string SpansHint => L.T("Times with no vocal, e.g. 0-10, 2:00-2:08. Calibration uses only these. Leave empty to use the whole song.");
     public static string ModelNote => L.T("Used by the Waveform method. Alignment also lines up the aligned pair output.");
 
     // 出力するもの (v3 にない)。揃えた組は出力欄の名前に _main / _inst を付けた 2 ファイル。
     public static string OutputGroup => L.T("Output");
     public static string OutputKindLabel => L.T("Save:");
-    public static string[] SaveNames => L.A("Default", "Aligned pair", "Before post-processing", "Ensemble members");
+    public static string[] SaveNames => L.A("Default", "Aligned pair", "Before post-processing");
     public static string MethodTab => L.T("Method");
     public static string MethodOptions => L.T("Method Options");
     public static string OverwriteFiles => L.T("Overwrite existing files");
@@ -172,7 +167,7 @@ internal static class Messages
         public static string Fft => L.T("Frequency Resolution\n" +
             "How finely the algorithm splits the sound into frequencies when it measures how the instrumental differs from the original. " +
             "Larger sizes see finer detail and suit dense, steady mixes; smaller sizes follow fast changes. " +
-            "Automatic uses each algorithm's best size: 2048 for Robust, Kalman and Ensemble, 1024 for Surface.");
+            "Automatic uses 8192.");
         public static string Block => L.T("Block Length\n" +
             "The song is processed in blocks of this length. " +
             "Shorter blocks follow drift and level changes faster; longer ones are steadier.");
@@ -184,19 +179,17 @@ internal static class Messages
             "Save: tick every file you want. Default is the method's normal result.\n" +
             "Aligned pair: the original (_main) and the instrumental lined up to it in time and polarity (_inst), with the same length, " +
             "rate and channels. Levels are left untouched. On its own, it skips extraction.\n" +
-            "Before post-processing: the vocal before Filtering and the sub-bass cut (_raw).\n" +
-            "Ensemble members: each algorithm inside Ensemble, on its own (_robust, _kalman, ...).\n\n" +
+            "Before post-processing: the vocal before Filtering and the sub-bass cut (_raw).\n\n" +
             "Format, Bit Depth and Bitrate apply to every file written.");
         public static string Gpu => L.T("GPU Acceleration\n" +
             "Exact: only the alignment searches run on the GPU. Results are identical to the CPU.\n" +
             "Fastest: more of the work runs on the GPU. Results can differ very slightly from the CPU.");
         public static string Model => L.T("Waveform Processing Algorithm\n" +
             "v3: Utagoe's original subtraction with one level for the instrumental.\n" +
-            "The other algorithms measure how the instrumental differs from the original at every frequency " +
-            "and correct for it (level, EQ, polarity, stereo, and more), so they set the level themselves.\n\n" +
-            "Surface and Low-rank learn only from the stereo difference (left minus right), " +
-            "so a centred vocal never steers them. They need stereo files.\n\n" +
-            "Ensemble: Robust (with and without its saturation correction) and Kalman vote; where they agree their consensus is used, otherwise Robust.");
+            "Adaptive: measures how the instrumental differs from the original at every frequency (level, EQ, polarity, stereo and saturation) " +
+            "and corrects for it, so it sets the level itself. Where that difference changes during the song, it follows the change, " +
+            "but only where a check on audio it did not learn from shows that the correction helps. " +
+            "Everywhere else it keeps one steady correction, so it doesn't eat into the vocal.");
         public static string FreqModel => L.T("Frequency Processing Algorithm\n" +
             "Utagoe v3: compares the two in the frequency domain and removes what the instrumental covers. " +
             "Accuracy Priority and Extractable Level set how much.\n" +
@@ -210,12 +203,8 @@ internal static class Messages
             "How the instrumental is lined up with the original.\n\n" +
             "Utagoe v3 analysis: v3's block-by-block search. Follows drift; uses the Intro, Time Shift, Phase, " +
             "Processing Mode, Block Length and Oversampling settings.\n" +
-            "Cross-correlation: one start offset plus a steady speed difference, with sub-sample precision. Ignores those settings.\n" +
-            "Dense time map: follows a speed difference that changes during the song, with sub-sample precision, " +
-            "using the stereo difference so the vocal doesn't steer it. Needs stereo files. Ignores those settings.");
-        public static string Spans => L.T("Vocal-Free Passages\n" +
-            "Parts of the song with no vocal, for example 0-10, 2:00-2:08. The algorithms learn how the instrumental " +
-            "differs from the original only from these parts. Leave empty to use the whole song.");
+            "Cross-correlation: the start offset and the speed difference, including speed changes from section to section " +
+            "(for stretched karaoke versions), with sub-sample precision. Ignores those settings.");
 
         public static string RemoveSubsonic => L.T("Remove Sub-bass Rumble\n" +
             "Mixes often carry a slow swell below 20 Hz that follows the beat. When the instrumental was mastered with a low cut, " +
@@ -251,26 +240,24 @@ internal static class Messages
         public static string BecauseV3Align => L.T("v3 subtraction always uses v3's analysis. Alignment is used by the other algorithms and by the Aligned pair output.");
         public static string BecauseV3Model => L.T("only the algorithms other than v3 use this.");
         public static string BecauseV3Only => L.T("only Utagoe v3 uses this.");
-        public static string BecauseNoSpans(string name) => L.F("the {0} algorithm learns from the whole song, using the stereo difference instead.", name);
-        public static string BecauseFixedFft(string name) => L.F("the {0} algorithm works at a fixed resolution.", name);
         public static string BecauseAutoName => L.T("Automatically Name Output File is off.");
         public static string BecauseGpuOff => L.T("GPU acceleration is off.");
     }
 
     // main window を最大化して Settings を組み込んだときの button。
-    public static string Reset => L.T("Reset");
-    public static string ResetTitle => L.T("Reset to defaults?");
-    public static string ResetConfirm => L.T("All processing settings go back to their defaults and are saved right away. Your theme and output folder are kept.");
     // 別 window の Settings は OK を押すまで保存しない。
     public static string SettingsPanel => L.T("Settings");
     public static string MainPanel => L.T("Utagoe");
     public static string InfoPanel => L.T("Information");
-    // 最大化したときの説明欄の最初の文。__ で囲んだ部分は link と同じ青い下線で描く。
-    public static string Welcome => L.T("Welcome to Utagoe!\n" +
-        "Let's get you learning about Utagoe.\n" +
-        "Hover over __blue and underlined__ messages, and see information on this pane.");
+    public static string FaqSettingsHeading => L.T("What the settings do");
+    public static string FaqSettingsHint => L.T("Click a setting to see what it does.");
+    public static string FaqQuestionsHeading => L.T("Questions");
+    public static string FaqAlgorithms => L.T("Methods and algorithms");
+    public static string FaqPreparing => L.T("Preparing the files");
+    public static string FaqV3 => L.T("Utagoe v3 analysis");
+    public static string FaqOutput => L.T("Output and other");
+    public static string FaqBack => L.T("< Back to contents");
     public static string PairNeedsTwo => L.T("The aligned pair needs two different files: the original and its instrumental.");
-    public static string BadSpans(string error) => L.F("The vocal-free passages cannot be read.\n\n{0}", error);
 
     // 経過時間表示の元形式は「%d 秒経過」。
     public static string Elapsed(int seconds) => L.F("{0} sec", seconds);

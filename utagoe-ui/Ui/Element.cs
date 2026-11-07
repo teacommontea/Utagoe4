@@ -18,6 +18,9 @@ internal static class Element
     public static ThemedLabel Dynamic(int left, int top, bool transparent = false) =>
         new() { Text = "", Location = new Point(left, top), AutoSize = true, BackColor = transparent ? Color.Transparent : default };
 
+    public static ThemedLabel DynamicCentered(Rectangle bounds) =>
+        new() { Text = "", Bounds = bounds, AutoSize = false, TextAlign = ContentAlignment.TopCenter };
+
     public static ThemedRadioButton Option(Func<string> text, Point at, int tab) =>
         UiText.Bind(new ThemedRadioButton { Location = at, AutoSize = true, TabIndex = tab }, text);
 
@@ -110,6 +113,7 @@ internal static class Element
     public static NumericUpDown Number(Rectangle bounds, int tab, int min, int max) =>
         UiTheme.Bind(new ThemedNumber { Bounds = bounds, Minimum = min, Maximum = max, TabIndex = tab });
 
+
     public static ThemedComboBox List(Rectangle bounds, int tab, Func<string[]> items)
     {
         var c = new ThemedComboBox { Bounds = bounds, DropDownStyle = ComboBoxStyle.DropDownList, TabIndex = tab };
@@ -198,17 +202,16 @@ internal static class Element
 
     public static IconChoice Swatch(string name, Size size) => new(name) { Size = size, TabStop = true };
 
-    public static WaveOverview Overview(SpanState state, int height) => new(state) { Dock = DockStyle.Top, Height = height };
-
-    public static WaveDetail Detail(SpanState state) => new(state) { Dock = DockStyle.Fill };
-
     public static ResultsPanel Results() => UiTheme.Bind(new ResultsPanel());
 
-    public static InfoPane Info(string text)
+    public static FaqView Faq() => new();
+
+    public static LinkLabel Topic(string text, Action onClick)
     {
-        var pane = new InfoPane();
-        pane.ShowText(text);
-        return pane;
+        var l = Links(text, (0, text.Length, null));
+        l.Tag = "topic";
+        l.LinkClicked += (_, _) => onClick();
+        return l;
     }
 
     public static PictureBox Picture(Image image, Rectangle bounds, PictureBoxSizeMode mode) =>

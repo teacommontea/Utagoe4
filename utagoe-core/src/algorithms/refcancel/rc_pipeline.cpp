@@ -3,6 +3,7 @@
 // 相互相関の FFT 長は 2 のべき乗にしている (Python 版は 5-smooth の長さ)。どちらも線形相関として同じ値になる。
 
 #include <atomic>
+#include <mutex>
 #include "rc.h"
 #include "cancel.h"
 #include "mathconst.h"
@@ -52,23 +53,17 @@ std::size_t nextPow2(std::size_t n) {
     return p;
 }
 
-std::vector<long long> calibrationCenters(std::size_t length, const std::vector<char>& valid, int sr, const Config& cfg) {
+std::vector<long long> calibrationCenters(std::size_t length, const std::vector<char>& valid, const Config& cfg) {
     const long long half = cfg.nFft / 2;
     std::vector<long long> bad(length + 1, 0);
     for (std::size_t i = 0; i < length; ++i) bad[i + 1] = bad[i] + (valid[i] ? 0 : 1);
     std::vector<long long> centers;
     for (long long c = half; c < static_cast<long long>(length) - half; c += cfg.hop) {
         if (bad[static_cast<std::size_t>(c + half)] - bad[static_cast<std::size_t>(c - half)] != 0) continue;
-        if (!cfg.fitSpans.empty()) {
-            bool keep = false;
-            for (const auto& s : cfg.fitSpans)
-                keep |= (c - half >= s.first * sr) && (c + half < s.second * sr);
-            if (!keep) continue;
-        }
         centers.push_back(c);
     }
     if (centers.size() < 12)
-        throw std::runtime_error("fewer than 12 usable calibration windows; extend the vocal-free spans or use a longer matched pair");
+        throw std::runtime_error("fewer than 12 usable calibration windows; use a longer matched pair");
     if (centers.size() > static_cast<std::size_t>(cfg.calibrationFrames)) {
         std::vector<long long> pick(static_cast<std::size_t>(cfg.calibrationFrames));
         const double last = static_cast<double>(centers.size() - 1);
@@ -87,7 +82,7 @@ std::vector<long long> calibrationCenters(std::size_t length, const std::vector<
 Calibration calibrate(const Audio& mix, const Audio& reference, const std::vector<char>& valid,
                       int sr, const Config& cfg, bool nonlinear) {
     Calibration cal;
-    const std::vector<long long> centers = calibrationCenters(mix.frames(), valid, sr, cfg);
+    const std::vector<long long> centers = calibrationCenters(mix.frames(), valid, cfg);
     cal.frames = static_cast<int>(centers.size());
     log::Bar::report(0.0, "calibration: spectra");
     const Spec X = stftAt(reference, centers, cfg.nFft);
@@ -135,7 +130,7 @@ Calibration calibrate(const Audio& mix, const Audio& reference, const std::vecto
         gaussian(px.data(), F, T, C, 1, 2.0);
         gaussian(py.data(), F, T, C, 0, 3.0);
         gaussian(py.data(), F, T, C, 1, 2.0);
-        const double q = cfg.fitSpans.empty() ? 0.25 : 0.5;
+        const double q = 0.25;
         std::vector<float> logRatio(static_cast<std::size_t>(F) * C);
         for (int f = 0; f < F; ++f)
             for (int c = 0; c < C; ++c) {
@@ -443,14 +438,14 @@ Alignment estimateAlignment(const Audio& mix, const Audio& ref, int sr, const Co
     std::vector<std::vector<double>> ylow, xlow;
     const double steps = static_cast<double>(mix.channels + ref.channels);
     for (int a = 0; a < mix.channels; ++a) {
-        log::Bar::report(0.3 * a / steps, "resampling for the coarse search");
+        log::Bar::report(0.08 * a / steps, "resampling for the coarse search");
         ylow.push_back(decimate(channelSlice(mix, a, 0, coarseN), sr, lowSr));
     }
     for (int b = 0; b < ref.channels; ++b) {
-        log::Bar::report(0.3 * (mix.channels + b) / steps, "resampling for the coarse search");
+        log::Bar::report(0.08 * (mix.channels + b) / steps, "resampling for the coarse search");
         xlow.push_back(decimate(channelSlice(ref, b, 0, coarseN), sr, lowSr));
     }
-    log::Bar::report(0.3, "coarse search");
+    log::Bar::report(0.08, "coarse search");
     std::vector<std::pair<const std::vector<double>*, const std::vector<double>*>> pairsIn;
     for (int a = 0; a < mix.channels; ++a)
         for (int b = 0; b < ref.channels; ++b) pairsIn.push_back({&ylow[static_cast<std::size_t>(a)], &xlow[static_cast<std::size_t>(b)]});
@@ -487,9 +482,9 @@ Alignment estimateAlignment(const Audio& mix, const Audio& ref, int sr, const Co
         which.push_back(i);
         anchorIn.push_back({&ys[i], &xs[i]});
     }
-    log::Bar::report(0.5, "fine search");
+    log::Bar::report(0.15, "fine search");
     const auto anchorOut = gccDelayMany(anchorIn, localLimit, 0.5, 8);
-    log::Bar::report(1.0, "fitting the drift");
+    log::Bar::report(0.22, "fitting the drift");
     for (std::size_t j = 0; j < which.size(); ++j) {
         const std::size_t i = which[j];
         const long long sy = centers[i] - half;
@@ -550,6 +545,7 @@ Alignment estimateAlignment(const Audio& mix, const Audio& ref, int sr, const Co
     for (std::size_t i = 0; i < usable.size(); ++i)
         if (std::fabs(res[i]) <= std::max(1.5, 4.5 * al.anchorMad)) good.push_back(usable[i].w);
     al.score = good.empty() ? 0.0 : median(good);
+    if (al.mode == 1 && al.score >= cfg.minAlignmentScore) refineTimeMap(mix, ref, sr, al);
     return al;
 }
 
@@ -560,7 +556,7 @@ Audio warpReference(const Audio& ref, std::size_t length, const Alignment& a, in
     valid.assign(length, 0);
     const long long refLen = static_cast<long long>(ref.frames());
     // 整数の遅れだけなら補間せずにそのまま写す。
-    if (std::fabs(a.slope) < 1e-12 && std::fabs(a.offset - std::round(a.offset)) < 1e-7) {
+    if (a.mapT.empty() && std::fabs(a.slope) < 1e-12 && std::fabs(a.offset - std::round(a.offset)) < 1e-7) {
         const long long off = std::llround(a.offset);
         for (std::size_t i = 0; i < length; ++i) {
             const long long j = static_cast<long long>(i) - off;
@@ -628,6 +624,11 @@ double rmsOf(const Audio& a) {
 
 }
 
+thread_local std::function<void(double)> tBlockProgress;
+
+constexpr double kAlignShare = 0.58;
+constexpr double kCalibShare = 0.33;
+
 Result separate(const Audio& mix, const Audio& refIn, std::vector<char> valid, int sr,
                 const Config& cfg, Method method, const Progress& progress) {
     Result res;
@@ -643,11 +644,14 @@ Result separate(const Audio& mix, const Audio& refIn, std::vector<char> valid, i
 
     Audio reference;
     log::Bar bar;
+    if (progress) bar.sink([&](double f) { progress(f); });
+    const double alignEnd = cfg.alignment != 0 ? kAlignShare : 0.0;
+    const double calibEnd = alignEnd + (1.0 - alignEnd) * kCalibShare;
     if (cfg.alignment != 0) {
-        bar.range(0.0, 0.15);
+        bar.range(0.0, alignEnd * 0.95);
         res.alignment = estimateAlignment(mix, refIn, sr, cfg);
         bar.range(0.0, 1.0);
-        bar.update(0.15, "lining the instrumental up");
+        bar.update(alignEnd * 0.95, "lining the instrumental up");
         if (cancel::requested()) return res;
         if (res.alignment.score < cfg.minAlignmentScore) {
             char buf[200];
@@ -663,56 +667,52 @@ Result separate(const Audio& mix, const Audio& refIn, std::vector<char> valid, i
         reference = refIn;
         if (valid.size() != len) valid.assign(len, 1);
     }
-    if (!report(0.1)) return res;
+    if (!report(alignEnd)) return res;
 
-    const bool needNl = method == Method::Hammerstein || method == Method::Ensemble;
-    bar.range(cfg.alignment != 0 ? 0.2 : 0.0, 0.3);
+    const bool needNl = method == Method::Hammerstein || method == Method::Adaptive;
+    bar.range(alignEnd, calibEnd);
     if (cancel::requested()) return res;
     res.calibration = calibrate(mix, reference, valid, sr, cfg, needNl);
     bar.range(0.0, 1.0);
     if (cancel::requested()) return res;
     const Calibration& cal = res.calibration;
-    log::detail("  calibration: %d windows%s, coherence %.3f%s", cal.frames, cfg.fitSpans.empty() ? "" : " (vocal-free passages only)",
+    log::detail("  calibration: %d windows%s, coherence %.3f%s", cal.frames, "",
                 cal.medianCoherence,
                 cal.hasNonlinear ? (std::string(", nonlinear ") + (cal.nonlinearAccepted ? "accepted" : "rejected") +
                                     (cal.cvImprovement.size() == 2 ? " (held-out gain " + std::to_string(cal.cvImprovement[0] * 100).substr(0, 5) +
                                      "% / " + std::to_string(cal.cvImprovement[1] * 100).substr(0, 5) + "%)" : "")).c_str() : "");
-    if (!report(0.3)) return res;
+    if (!report(calibEnd)) return res;
 
     const int C = mix.channels;
     std::vector<double> acc(len * static_cast<std::size_t>(C), 0.0), norm(len, 0.0);
-    const bool keep = cfg.keepMembers && method == Method::Ensemble;
-    std::vector<std::string> memberNames;
-    std::vector<std::vector<double>> memberAcc;
     const std::size_t core = std::max<std::size_t>(static_cast<std::size_t>(cfg.nFft) * 4, static_cast<std::size_t>(cfg.blockSeconds * sr));
     const std::size_t context = std::max<std::size_t>(static_cast<std::size_t>(cfg.nFft), static_cast<std::size_t>(cfg.contextSeconds * sr));
     const std::size_t step = std::max<std::size_t>(1, static_cast<std::size_t>(core * 0.75));
     struct BlockOut {
         Audio removed;
-        std::vector<std::pair<const char*, Audio>> members;
     };
-    auto compute = [&](std::size_t a, BlockOut& out) {
+    std::vector<double> partial;
+    std::mutex partialLock;
+    auto stepTo = [&](std::size_t idx, double f) {
+        double total = 0.0;
+        {
+            std::lock_guard<std::mutex> g(partialLock);
+            partial[idx] = std::max(partial[idx], f);
+            for (double v : partial) total += v;
+        }
+        bar.update(total / static_cast<double>(partial.size()));
+    };
+    auto compute = [&](std::size_t a, std::size_t idx, BlockOut& out) {
         const std::size_t b = std::min(a + core, len);
         const std::size_t left = a >= context ? a - context : 0, right = std::min(len, b + context);
         const Audio mixBlk = slice(mix, left, right), refBlk = slice(reference, left, right);
         const Spec Y = stft(mixBlk, cfg.nFft, cfg.hop);
         const Spec X = stft(refBlk, cfg.nFft, cfg.hop);
+        stepTo(idx, 0.15);
         const Spec baseline = applyTransfer(X, cal.linear);
+        stepTo(idx, 0.2);
+        tBlockProgress = [&](double f) { stepTo(idx, 0.2 + 0.7 * f); };
 
-        auto kalman = [&]() {
-            std::vector<char> update;
-            if (!cfg.fitSpans.empty()) {
-                // 声の無い区間に完全に収まる window でだけ更新する。
-                update.assign(static_cast<std::size_t>(Y.T), 0);
-                const double halfWin = cfg.nFft / (2.0 * sr);
-                for (int t = 0; t < Y.T; ++t) {
-                    const double time = (static_cast<double>(left) + static_cast<double>(t) * cfg.hop) / sr;
-                    for (const auto& s : cfg.fitSpans)
-                        if (time - halfWin >= s.first && time + halfWin < s.second) update[static_cast<std::size_t>(t)] = 1;
-                }
-            }
-            return kalmanBackground(Y, baseline, cfg, update);
-        };
         auto hammerstein = [&]() {
             if (!cal.nonlinearAccepted) return baseline;
             const Spec feat = stft(cal.basis.transform(refBlk), cfg.nFft, cfg.hop);
@@ -727,52 +727,38 @@ Result separate(const Audio& mix, const Audio& refIn, std::vector<char> valid, i
         };
 
         Spec bg;
-        std::vector<std::pair<const char*, Spec>> blockMembers;
         switch (method) {
         case Method::Robust: bg = baseline; break;
-        case Method::Kalman: bg = kalman(); break;
+        case Method::Adaptive: bg = trackedBackground(Y, hammerstein(), cfg, sr); break;
         case Method::Hammerstein: bg = hammerstein(); break;
         case Method::Nmf: bg = nmfBackground(Y, powerReference(), cfg); break;
         case Method::Spatial: bg = spatialBackground(Y, powerReference(), cfg); break;
-        case Method::Ensemble: {
-            const Spec k = kalman();
-            std::vector<const Spec*> cands{&baseline, &k};
-            Spec hm;
-            // 採用されなかった非線形は基準の複製なので、独立した票に数えない。
-            if (cal.nonlinearAccepted) {
-                hm = hammerstein();
-                cands.push_back(&hm);
-            }
-            bg = consensusBackground(cands, baseline, cfg.ensembleStrength);
-            if (keep) {
-                blockMembers.emplace_back("Robust", cal.nonlinearAccepted ? hm : baseline);
-                blockMembers.emplace_back("Kalman", k);
-            }
-            break;
-        }
         }
 
+        tBlockProgress = nullptr;
+        stepTo(idx, 0.9);
         out.removed = istft(bg, cfg.nFft, cfg.hop, right - left);
-        for (auto& [name, spec] : blockMembers) out.members.emplace_back(name, istft(spec, cfg.nFft, cfg.hop, right - left));
+        stepTo(idx, 1.0);
     };
     std::vector<std::size_t> starts;
     for (std::size_t a = 0; a < len; a += step) starts.push_back(a);
     const std::size_t wave = static_cast<std::size_t>(std::max(1, workerCount()));
     std::atomic<std::size_t> computed{0};
-    bar.range(0.3, 1.0);
+    partial.assign(starts.size(), 0.0);
+    bar.range(calibEnd, 1.0);
+    double shownFrac = calibEnd;
     for (std::size_t first = 0; first < starts.size(); first += wave) {
       const std::size_t count = std::min(wave, starts.size() - first);
       std::vector<BlockOut> outs(count);
       parallelFor(static_cast<long long>(count), 1, [&](long long b0, long long e0) {
           for (long long i = b0; i < e0; ++i) {
               if (cancel::requested()) return;
-              compute(starts[first + static_cast<std::size_t>(i)], outs[static_cast<std::size_t>(i)]);
+              compute(starts[first + static_cast<std::size_t>(i)], first + static_cast<std::size_t>(i), outs[static_cast<std::size_t>(i)]);
               const std::size_t finished = ++computed;
-              bar.update(static_cast<double>(finished) / static_cast<double>(starts.size()),
-                         "block " + std::to_string(finished) + "/" + std::to_string(starts.size()));
+              bar.update(0.0, "block " + std::to_string(finished) + "/" + std::to_string(starts.size()));
           }
       });
-      if (!report(0.3)) return res;
+      if (!report(shownFrac)) return res;
       for (std::size_t bi = 0; bi < count; ++bi) {
         const std::size_t a = starts[first + bi];
         const std::size_t b = std::min(a + core, len);
@@ -794,29 +780,16 @@ Result separate(const Audio& mix, const Audio& refIn, std::vector<char> valid, i
             }
         };
         add(o.removed, acc, true);
-        for (std::size_t m = 0; m < o.members.size(); ++m) {
-            if (m >= memberAcc.size()) {
-                memberNames.emplace_back(o.members[m].first);
-                memberAcc.emplace_back(len * static_cast<std::size_t>(C), 0.0);
-            }
-            add(o.members[m].second, memberAcc[m], false);
-        }
         // Python 版と同じく、開始位置は最後まで刻む (末尾の短い block も重ねて足す)。
         const double frac = static_cast<double>(b) / len;
-        if (!report(0.3 + 0.7 * frac)) return res;
+        shownFrac = calibEnd + (1.0 - calibEnd) * frac;
+        if (!report(shownFrac)) return res;
       }
     }
     log::clearStatus(1);
     for (std::size_t i = 0; i < len; ++i)
         for (int c = 0; c < C; ++c)
             res.estimate.at(i, c) = static_cast<float>(acc[i * static_cast<std::size_t>(C) + c] / std::max(norm[i], 1e-12));
-    for (std::size_t m = 0; m < memberAcc.size(); ++m) {
-        Audio member = res.estimate;
-        for (std::size_t i = 0; i < len; ++i)
-            for (int c = 0; c < C; ++c)
-                member.at(i, c) = static_cast<float>(memberAcc[m][i * static_cast<std::size_t>(C) + c] / std::max(norm[i], 1e-12));
-        res.members.emplace_back(memberNames[m], std::move(member));
-    }
     res.reference = reference;
     return res;
 }

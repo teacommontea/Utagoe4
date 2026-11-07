@@ -34,12 +34,11 @@ enum class SoundQty  { Quality = 0, Extraction = 1 };
 enum class GpuMode   { Exact = 0, Fastest = 1 };
 
 // By Waveform の処理モデル。V3 は元実装の時間領域の減算。それ以外は参照キャンセルの 5 エンジンと合議 (v3 にない拡張)。
-enum class WaveModel { V3 = 0, Robust = 1, Kalman = 2, Nmf = 4, Spatial = 5, Ensemble = 6,
-                       Surface = 8, LowRank = 11 };
+enum class WaveModel { V3 = 0, Nmf = 4, Spatial = 5, Adaptive = 14 };
 WaveModel waveModelFromInt(int value);
 int validFft(int value);
 // 代替モデルの位置合わせ。V3Block は元実装の解析と block ごとの drift 探索、Gcc は相互相関による offset + clock drift。
-enum class WaveAlign { V3Block = 0, Gcc = 1, Dense = 2 };
+enum class WaveAlign { V3Block = 0, Gcc = 1 };
 // 出力するもの (v3 にない拡張)。Vocal は抽出した声。AlignedPair は原曲と、その時間軸に合わせたインストの 2 ファイル。
 enum class OutputKind { Vocal = 0, AlignedPair = 1 };
 
@@ -88,10 +87,8 @@ struct Settings {
     bool    gpuNoticeHidden = false;
 
     // By Waveform の代替モデル。INI では [WaveModel] section に保存する。
-    // fitSpans は声の無い区間の一覧 (例 "0-10, 2:00-2:08")。空なら曲全体で較正する。
     WaveModel   waveModel = WaveModel::V3;
     WaveAlign   waveAlign = WaveAlign::V3Block;
-    std::string fitSpans;
     bool        matchBandwidth = false;
     bool        normalizeOutput = true;
     bool        matchLowEnd = true;
@@ -231,9 +228,6 @@ ExtractResult extract(const AudioBuffer& original,
                       const AudioInfo* originalInfo = nullptr,
                       const AudioInfo* instrumentalInfo = nullptr);
 
-// fitSpans の文字列を秒の区間に直す。書式は "開始-終了" を , か ; で区切ったもの。時刻は秒 (小数可) か m:ss / h:mm:ss。
-// 読めなければ false と error を返す。
-bool parseTimeSpans(const std::string& text, std::vector<std::pair<double, double>>& spans, std::string& error);
 
 // AlignedPair の出力 path。出力欄の path の拡張子の前に _main / _inst を付ける。
 void alignedPairPaths(const std::string& output, std::string& mainPath, std::string& instPath);

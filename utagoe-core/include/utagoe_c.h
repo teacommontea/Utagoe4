@@ -27,7 +27,6 @@ extern "C" {
 
 // [V30_Option] の全キーを保持し、トラックバー項目は INI と同じ 0..20 の生値。
 // C# 側も Sequential layout で同じ順序にすること。
-#define UTAGOE_SPANS_MAX 256
 #define UTAGOE_PATH_MAX 1024
 #define UTAGOE_NAME_MAX 32
 
@@ -70,11 +69,10 @@ typedef struct UtagoeSettings {
     int32_t gpuMode;
     int32_t gpuNoticeHidden;
 
-    // By Waveform の代替モデル。waveModel: 0 v3, 1 Robust, 2 Kalman, 4 NMF, 5 Spatial, 6 Ensemble, 8 Surface, 11 Low-rank。
-    // waveAlign: 0 v3 の block 位置合わせ, 1 GCC。fitSpans: 声の無い区間 (例 "0-10, 2:00-2:08")。
+    // By Waveform の代替モデル。waveModel: 0 v3, 14 Adaptive (古い値 1-13 は Adaptive として読む)。
+    // waveAlign: 0 v3 の block 位置合わせ, 1 GCC。
     int32_t waveModel;
     int32_t waveAlign;
-    char    fitSpans[UTAGOE_SPANS_MAX];
 
     // 出力するもの。0 抽出した声、1 原曲とその時間軸に合わせたインストの組 (outputPath の拡張子の前に _main / _inst を付けた 2 ファイル)。
     int32_t outputKind;
@@ -188,7 +186,6 @@ UTAGOE_API int32_t UTAGOE_CALL utagoe_save_ini(const char* path, const UtagoeSet
 UTAGOE_API void UTAGOE_CALL utagoe_gpu_status(UtagoeGpuStatus* status);
 
 // 声の無い区間の文字列 (例 "0-10, 2:00-2:08") を検査する。0 なら正しい。読めなければ非 0 と errorBuf の説明を返す。
-UTAGOE_API int32_t UTAGOE_CALL utagoe_check_spans(const char* text, char* errorBuf, int32_t errorLen);
 
 // 処理の記録。terminal に流すための行を callback で受け取る。text は UTF-8。
 // kind: UTAGOE_LOG_LINE 普通の行, STATUS 同じ id の行を上書きする進捗, STAGE_BEGIN / STAGE_END 段階の開始と終了

@@ -104,7 +104,6 @@ internal sealed partial class MainForm : UiWindow
             c.DragDrop += OnDragDrop;
         }
         ApplyOutputKind();
-        UiText.OnChange(this, () => _infoPane?.ShowText(Messages.Welcome));
     }
 
     private void BrowseInput(TextBox target, bool isOriginal)

@@ -6,6 +6,7 @@
 #ifndef UTAGOE_RC_H
 #define UTAGOE_RC_H
 
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <functional>
@@ -25,7 +26,6 @@ struct Config {
     double blockSeconds = 12.0;
     double contextSeconds = 1.0;
     int    calibrationFrames = 1800;
-    std::vector<std::pair<double, double>> fitSpans;   // 声の無い区間 (秒)。空なら全体を使う
 
     int    alignment = 1;           // 0 = 補正なし、1 = affine、2 = constant。
     double maxOffsetSeconds = 8.0;
@@ -42,20 +42,30 @@ struct Config {
     double nonlinearRidge = 0.08;
     double nonlinearMaxRelativeRms = 0.35;
     double nonlinearMinCvImprovement = 0.015;
-    double kalmanProcessNoise = 3e-5;
-    double kalmanMaxCorrection = 0.50;
-    double kalmanMaxStep = 0.012;
     int    nmfRank = 12;
     int    nmfIterations = 35;
     double maskFloorDb = -30.0;
     int    covarianceFrames = 23;
     double covarianceLoading = 0.02;
-    double ensembleStrength = 1.0;
-    bool   keepMembers = false;
+    int    trackIterations = 3;
+    double trackHuber = 1.5;
+    double trackWideSeconds = 2.0;
+    double trackGapSeconds = 0.12;
+    double trackFreqSmooth = 1.5;
+    double trackPrior = 0.025;
+    double trackValidateSeconds = 1.5;
+    double trackValidateBins = 3.0;
+    double trackAcceptGain = 0.01;
+    double trackAcceptRamp = 0.05;
+    double trackSideWeight = 2.0;
+    double trackMidWeight = 0.0;
+    double trackFullPrior = 0.05;
+    double trackWidthDryDb = -15.0;
+    double trackWidthWideDb = -11.5;
     uint64_t seed = 0;
 };
 
-enum class Method { Robust = 0, Kalman = 1, Hammerstein = 2, Nmf = 3, Spatial = 4, Ensemble = 5 };
+enum class Method { Robust = 0, Hammerstein = 2, Nmf = 3, Spatial = 4, Adaptive = 6 };
 
 // 音声配列は [frames][channels]。
 struct Audio {
@@ -109,9 +119,6 @@ void fftDoubleMany(const std::vector<std::vector<cd>*>& arrays, bool inverse);
 Transfer fitTransfer(const Spec& x, const Spec& y, const Config& cfg,
                      const Transfer* prior = nullptr, const std::vector<double>* penalties = nullptr);
 
-// 2. 部分帯域 Kalman 追従。updateMask は frame ごと (空なら全 frame 更新)。
-Spec kalmanBackground(const Spec& mixture, const Spec& baseline, const Config& cfg, const std::vector<char>& updateMask);
-
 // 3. 多項式 Hammerstein。
 struct PolynomialBasis {
     std::vector<double> scale;                        // channel ごとの配列。
@@ -128,7 +135,9 @@ Spec nmfBackground(const Spec& mixture, const Spec& powerReference, const Config
 // 5. 参照共分散による多チャンネル Wiener。
 Spec spatialBackground(const Spec& mixture, const Spec& powerReference, const Config& cfg);
 
-Spec consensusBackground(const std::vector<const Spec*>& candidates, const Spec& baseline, double strength);
+extern thread_local std::function<void(double)> tBlockProgress;
+
+Spec trackedBackground(const Spec& mixture, const Spec& baseline, const Config& cfg, int sr);
 
 struct Calibration {
     Transfer linear;
@@ -151,14 +160,23 @@ struct Alignment {
     double score = 1.0;
     int anchors = 0;
     double anchorMad = 0.0;
-    double delay(double n) const { return offset + slope * n; }
+    std::vector<double> mapT, mapD;
+    double mapSpread = 0.0;
+    double delay(double n) const {
+        if (mapT.empty()) return offset + slope * n;
+        if (n <= mapT.front()) return mapD.front() + slope * (n - mapT.front());
+        if (n >= mapT.back()) return mapD.back() + slope * (n - mapT.back());
+        const std::size_t k = static_cast<std::size_t>(std::upper_bound(mapT.begin(), mapT.end(), n) - mapT.begin());
+        const double f = (n - mapT[k - 1]) / (mapT[k] - mapT[k - 1]);
+        return mapD[k - 1] + f * (mapD[k] - mapD[k - 1]);
+    }
 };
+void refineTimeMap(const Audio& mix, const Audio& reference, int sr, Alignment& al);
 Alignment estimateAlignment(const Audio& mix, const Audio& reference, int sr, const Config& cfg);
 // インストだけを原曲の時間軸へ写す。valid は参照が範囲内の sample。
 Audio warpReference(const Audio& reference, std::size_t length, const Alignment& a, int taps, std::vector<char>& valid);
 
 struct Result {
-    std::vector<std::pair<std::string, Audio>> members;
     Audio estimate;            // 原曲から背景を引いたもの
     Audio reference;           // 原曲の時間軸に合わせたインスト
     Alignment alignment;
