@@ -153,7 +153,7 @@ set(CORE_SOURCES
     src/algorithms/refcancel/rc_dsp.cpp src/algorithms/refcancel/rc_pipeline.cpp src/algorithms/refcancel/rc_timemap.cpp
     src/algorithms/refcancel/robust.cpp src/algorithms/refcancel/hammerstein.cpp
     src/algorithms/refcancel/nmf.cpp src/algorithms/refcancel/spatial.cpp src/algorithms/refcancel/tracked.cpp
-    src/algorithms/bandwidth/bw.cpp src/algorithms/lowend/lowend.cpp)
+    src/algorithms/subsonic/subsonic.cpp)
 
 add_library(utagoe_objs OBJECT ${CORE_SOURCES})
 target_include_directories(utagoe_objs PUBLIC include src)

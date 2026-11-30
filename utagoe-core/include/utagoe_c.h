@@ -87,11 +87,8 @@ typedef struct UtagoeSettings {
 
     int32_t overwriteOutput;
 
-    int32_t matchBandwidth;
-
     int32_t normalizeOutput;
 
-    int32_t matchLowEnd;
     int32_t removeSubsonic;
     int32_t freqModel;
     int32_t saveMask;

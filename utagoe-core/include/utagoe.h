@@ -89,9 +89,7 @@ struct Settings {
     // By Waveform の代替モデル。INI では [WaveModel] section に保存する。
     WaveModel   waveModel = WaveModel::V3;
     WaveAlign   waveAlign = WaveAlign::V3Block;
-    bool        matchBandwidth = false;
     bool        normalizeOutput = true;
-    bool        matchLowEnd = true;
     bool        removeSubsonic = false;
     int         freqModel = 0;
     int         saveMask = kSaveDefault;

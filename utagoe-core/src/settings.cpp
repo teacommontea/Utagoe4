@@ -136,8 +136,6 @@ bool Settings::load(const std::string& path) {
     }
     const int wa = getInt(model, "Align", static_cast<int>(waveAlign));
     waveAlign = wa == 1 || wa == 2 ? WaveAlign::Gcc : WaveAlign::V3Block;
-    matchBandwidth = getBool(model, "MatchBandwidth", matchBandwidth);
-    matchLowEnd = getBool(model, "MatchLowEnd", matchLowEnd);
     waveFft = validFft(getInt(model, "Fft", waveFft));
 
     appIcon = getStr(ui, "Icon", appIcon);
@@ -193,8 +191,6 @@ bool Settings::save(const std::string& path) const {
     o << "Model="      << static_cast<int>(waveModel)  << "\r\n";
     o << "FreqModel="  << freqModel                    << "\r\n";
     o << "Align="      << static_cast<int>(waveAlign)  << "\r\n";
-    o << "MatchBandwidth=" << (matchBandwidth ? 1 : 0) << "\r\n";
-    o << "MatchLowEnd="    << (matchLowEnd ? 1 : 0)    << "\r\n";
     o << "Fft="            << waveFft                  << "\r\n";
     o << "\r\n[" << kUiSection << "]\r\n";
     o << "Icon="       << appIcon                      << "\r\n";

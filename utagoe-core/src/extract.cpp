@@ -7,8 +7,7 @@
 #include "algorithms/v3/engine.h"
 #include "gpu.h"
 #include "algorithms/refcancel/rc.h"
-#include "algorithms/bandwidth/bw.h"
-#include "algorithms/lowend/lowend.h"
+#include "algorithms/subsonic/subsonic.h"
 #include "fileio.h"
 #include "parallel.h"
 #include "log.h"
@@ -599,76 +598,14 @@ void outputPaths(const std::string& output, OutputKind, std::string& first, std:
     alignedPairPaths(output, first, second);
 }
 
-namespace {
-
-bw::Worse matchBandwidth(const AudioBuffer& orig, const AudioBuffer& inst, const AudioInfo* oi, const AudioInfo* ii, AudioBuffer& modified) {
-    const double sr = orig.sampleRate;
-    log::Bar::report(0.0, "reading the original's spectrum");
-    const bw::Profile po = bw::analyse(orig.samples, orig.channels, sr);
-    log::Bar::report(0.4, "reading the instrumental's spectrum");
-    const bw::Profile pi = bw::analyse(inst.samples, inst.channels, sr);
-    log::Bar::report(0.8, "comparing");
-    bw::Source so, si;
-    if (oi) { so.lossy = !oi->lossless && oi->bitrateKbps <= 1000; so.kbps = oi->bitrateKbps; }
-    if (ii) { si.lossy = !ii->lossless && ii->bitrateKbps <= 1000; si.kbps = ii->bitrateKbps; }
-    const bw::Report r = bw::decide(po, pi, so, si);
-    double score = 0;
-    const long long lag = bw::estimateLag(po, pi, score);
-    auto nativeRate = [&](const AudioInfo* info) { return info && info->sampleRate > 0 ? info->sampleRate : orig.sampleRate; };
-    auto pct = [](double share) { return static_cast<int>(std::lround(share * 100)); };
-    auto describe = [&](const char* who, const AudioInfo* info, double hz, double share, double evidence) {
-        char kb[32] = "";
-        if (info && !info->lossless && info->bitrateKbps > 0) std::snprintf(kb, sizeof kb, " %d kbps", info->bitrateKbps);
-        std::string what = "no cutoff found";
-        if (share >= 0.3) {
-            what = std::to_string(static_cast<int>(std::lround(hz))) + " Hz cutoff in " + std::to_string(pct(share)) +
-                   (evidence < 1.0 ? "% of the frames with content up there" : "% of frames");
-            if (hz >= 0.475 * nativeRate(info)) what += " (the limit of its " + std::to_string(nativeRate(info)) + " Hz sample rate)";
-        }
-        log::detail("  %s: %s%s, %s", who, info ? info->codec.c_str() : "?", kb, what.c_str());
-    };
-    describe("original", oi, po.typicalHz, po.cliffShare, po.evidenceShare);
-    describe("instrumental", ii, pi.typicalHz, pi.cliffShare, pi.evidenceShare);
-    log::detail("  timing: instrumental frame lag %.2f s (match %.2f)", static_cast<double>(lag) * po.hop / sr, score);
-    if (r.worse == bw::Worse::None) {
-        log::detail("  both files carry about the same amount of real data; nothing was changed");
-        return bw::Worse::None;
-    }
-    const bool origWorse = r.worse == bw::Worse::Original;
-    const char* worseName = origWorse ? "original" : "instrumental";
-    const char* betterName = origWorse ? "instrumental" : "original";
-    const bw::Profile& worse = origWorse ? po : pi;
-    const bw::Profile& better = origWorse ? pi : po;
-    const double need = origWorse ? 0.3 : 0.5;
-    if (worse.cliffShare < need) {
-        log::detail("  the %s has less real data, but its cutoff shows in only %d%% of frames (%d%% needed), too unsteady to follow; the %s was left unchanged",
-                    worseName, pct(worse.cliffShare), pct(need), betterName);
-        return bw::Worse::None;
-    }
-    modified = origWorse ? inst : orig;
-    const std::vector<double> curve = bw::curveFor(worse, better, r.worse, lag);
-    log::Bar::report(0.85, "following the cutoff");
-    const double removed = bw::lowpassToCurve(modified.samples, modified.channels, sr, curve, better.nFft, better.hop);
-    if (removed <= -299) {
-        log::detail("  the %s's cutoff sits at the top of the band; the %s was left unchanged", worseName, betterName);
-        return bw::Worse::None;
-    }
-    const double lo = *std::min_element(curve.begin(), curve.end()), hi = *std::max_element(curve.begin(), curve.end());
-    log::detail("  the %s has less real data; lowpassed the %s to follow its cutoff (%.0f-%.0f Hz); what was removed sits %.1f dB below the %s",
-                worseName, betterName, lo, hi, -removed, betterName);
-    return r.worse;
-}
-
-}
-
 ExtractResult extract(const AudioBuffer& original,
                       const AudioBuffer& instrumentalIn,
                       const Settings& settings,
                       bool quantize16,
                       ProgressFn progress,
                       void* progressUser,
-                      const AudioInfo* originalInfo,
-                      const AudioInfo* instrumentalInfo) {
+                      const AudioInfo*,
+                      const AudioInfo*) {
     const X87Extended fpu;
     ExtractResult res;
     gpu::allow(settings.useGpu);
@@ -727,42 +664,7 @@ ExtractResult extract(const AudioBuffer& original,
         instPtr = &instConformed;
     }
 
-    AudioBuffer matched;
-    const AudioBuffer* origPtr = &orig;
-    if (settings.matchBandwidth && settings.outputKind == OutputKind::Vocal) {
-        log::Stage ls("match lowest bandwidth");
-        log::Bar bar;
-        std::string k;
-        bool hit = false;
-        bw::Worse w = bw::Worse::None;
-        if (stepcache::enabled()) {
-            auto describeInfo = [](const AudioInfo* i) {
-                return i ? i->codec + "/" + std::to_string(i->sampleRate) + "/" + std::to_string(i->bitrateKbps) + "/" + (i->lossless ? "1" : "0") : std::string("-");
-            };
-            k = stepcache::key("bandwidth", {stepcache::hash(orig.samples), stepcache::hash(instPtr->samples), u(ch), u(rate)},
-                               describeInfo(originalInfo) + "|" + describeInfo(instrumentalInfo));
-            stepcache::Reader in;
-            if (stepcache::load("bandwidth", stepcache::Source::Original, k, in)) {
-                w = static_cast<bw::Worse>(in.i64());
-                matched = readBuffer(in);
-                hit = in.ok();
-                if (hit) reused();
-            }
-        }
-        if (!hit) {
-            matched = AudioBuffer{};
-            w = matchBandwidth(orig, *instPtr, originalInfo, instrumentalInfo, matched);
-            if (!k.empty()) {
-                stepcache::Writer out;
-                out.i64(static_cast<long long>(w));
-                writeBuffer(out, w == bw::Worse::None ? AudioBuffer{} : matched);
-                stepcache::save("bandwidth", stepcache::Source::Original, k, out);
-            }
-        }
-        if (w == bw::Worse::Original) instPtr = &matched;
-        else if (w == bw::Worse::Instrumental) origPtr = &matched;
-    }
-    const AudioBuffer& src = *origPtr;
+    const AudioBuffer& src = orig;
 
     AudioBuffer prealigned;
     if (settings.mergeMode == MergeMode::ByFrequency && settings.freqModel == 0 && settings.waveAlign != WaveAlign::V3Block &&
@@ -797,92 +699,10 @@ ExtractResult extract(const AudioBuffer& original,
         }
     }
 
-    AudioBuffer lowMatched;
-    std::string cachedReason;
-    const AudioBuffer* instBeforeLowEnd = instPtr;
-    float lowTo = -1.0f;
     const bool cutSubsonic = settings.removeSubsonic && settings.outputKind == OutputKind::Vocal;
-    if (settings.matchLowEnd && settings.outputKind == OutputKind::Vocal) {
-        log::Stage ls("match low end");
-        log::Bar bar;
-        lowMatched.sampleRate = instPtr->sampleRate;
-        lowMatched.channels = instPtr->channels;
-        const float lowFrom = conform ? 0.10f : 0.0f;
-        lowTo = lowFrom + 0.15f;
-        Stage st{progress, progressUser, lowFrom, lowTo, true};
-        std::string k;
-        bool hit = false;
-        lowend::Report lr;
-        if (stepcache::enabled()) {
-            k = stepcache::key("lowend", {stepcache::hash(src.samples), stepcache::hash(instPtr->samples), u(ch), u(rate)});
-            stepcache::Reader in;
-            if (stepcache::load("lowend", stepcache::Source::Original, k, in)) {
-                lr.applied = in.i64() != 0;
-                lr.segments = static_cast<int>(in.i64());
-                lr.lagSamples = in.f64();
-                lr.driftPpm = in.f64();
-                lr.phase30 = in.f64();
-                lr.phase60 = in.f64();
-                lr.phase100 = in.f64();
-                lr.phase200 = in.f64();
-                lr.gain30Db = in.f64();
-                lr.gain60Db = in.f64();
-                lr.gain100Db = in.f64();
-                lr.predictedLeakDb = in.f64();
-                lr.rode = in.i64() != 0;
-                lr.ride5Db = in.f64();
-                lr.ride95Db = in.f64();
-                cachedReason = in.str();
-                lr.reason = cachedReason.c_str();
-                lowMatched.samples = in.floats();
-                hit = in.ok();
-                if (hit) reused();
-            }
-        }
-        if (!hit) {
-            lowMatched.samples.clear();
-            lr = lowend::match(src.samples, instPtr->samples, ch, rate, lowMatched.samples,
-                               [&](double f) { return st.report(static_cast<float>(f)); });
-            log::clearStatus(3);
-            if (!k.empty() && !lr.cancelled) {
-                stepcache::Writer out;
-                out.i64(lr.applied);
-                out.i64(lr.segments);
-                out.f64(lr.lagSamples);
-                out.f64(lr.driftPpm);
-                out.f64(lr.phase30);
-                out.f64(lr.phase60);
-                out.f64(lr.phase100);
-                out.f64(lr.phase200);
-                out.f64(lr.gain30Db);
-                out.f64(lr.gain60Db);
-                out.f64(lr.gain100Db);
-                out.f64(lr.predictedLeakDb);
-                out.i64(lr.rode);
-                out.f64(lr.ride5Db);
-                out.f64(lr.ride95Db);
-                out.str(lr.reason ? lr.reason : "");
-                out.floats(lr.applied ? lowMatched.samples : std::vector<float>{});
-                stepcache::save("lowend", stepcache::Source::Original, k, out);
-            }
-        }
-        if (lr.cancelled) {
-            res.cancelled = true;
-            return res;
-        }
-        if (lr.applied) {
-            log::detail("  low end lined up: phase %+.1f / %+.1f / %+.1f / %+.1f deg at 30 / 60 / 100 / 200 Hz, gain %+.2f / %+.2f / %+.2f dB; "
-                        "kick and bass would have leaked at %.1f dB (%d segments, lag %.1f samples, drift %.2f ppm); bass ride %s %+.2f..%+.2f dB",
-                        lr.phase30, lr.phase60, lr.phase100, lr.phase200, lr.gain30Db, lr.gain60Db, lr.gain100Db, lr.predictedLeakDb, lr.segments, lr.lagSamples, lr.driftPpm, lr.rode ? "followed" : "not needed", lr.ride5Db, lr.ride95Db);
-            instPtr = &lowMatched;
-        } else {
-            log::detail("  low end left as is: %s", lr.reason);
-        }
-    }
 
     const std::vector<float> o = toInt16Scale(src, quantize16);
     const std::vector<float> i = toInt16Scale(*instPtr, quantize16);
-    const std::vector<float> iAnalysis = instPtr == &lowMatched ? toInt16Scale(*instBeforeLowEnd, quantize16) : std::vector<float>{};
 
     v3::Context c;
     c.channels = ch;
@@ -891,14 +711,10 @@ ExtractResult extract(const AudioBuffer& original,
     c.p = v3::toParams(settings, ch);
     c.orig = {o.data(), static_cast<long long>(src.frames()), ch, 0};
     c.inst = {i.data(), static_cast<long long>(instPtr->frames()), ch, 0};
-    if (!iAnalysis.empty()) {
-        c.analysisInst = {iAnalysis.data(), static_cast<long long>(instBeforeLowEnd->frames()), ch, 0};
-        c.hasAnalysisInst = true;
-    }
     c.out.channels = ch;
     c.progress = progress;
     c.progressUser = progressUser;
-    c.progressFrom = lowTo >= 0.0f ? lowTo : (conform ? 0.10f : 0.0f);
+    c.progressFrom = conform ? 0.10f : 0.0f;
     c.progressTo = 1.0f;
     setupGpu(settings, c, res);
 
@@ -907,7 +723,7 @@ ExtractResult extract(const AudioBuffer& original,
     auto finish = [&](ExtractResult& r) {
         if (cutSubsonic && r && r.vocal.frames() > 0) {
             log::detail("  removed sub-bass rumble below 20 Hz");
-            lowend::subsonicCut(r.vocal.samples, r.vocal.channels, r.vocal.sampleRate);
+            subsonic::subsonicCut(r.vocal.samples, r.vocal.channels, r.vocal.sampleRate);
         }
     };
     if (settings.mergeMode == MergeMode::ByWaveform && settings.waveModel != WaveModel::V3) {

@@ -239,8 +239,6 @@ internal sealed partial class SettingsForm : UiWindow
         int modelIndex = Array.IndexOf(Messages.ModelOrder, s.WaveModel);
         ModelRadioGroup.ItemIndex = modelIndex >= 0 ? modelIndex : 1;
         AlignRadioGroup.ItemIndex = Math.Clamp(s.WaveAlign, 0, Messages.AlignNames.Length - 1);
-        MatchBandwidthCheckBox.Checked = s.MatchBandwidth != 0;
-        MatchLowEndCheckBox.Checked = s.MatchLowEnd != 0;
         FreqModelRadioGroup.ItemIndex = Math.Clamp(s.FreqModel, 0, Messages.FreqModelNames.Length - 1);
         SubsonicCheckBox.Checked = s.RemoveSubsonic != 0;
         FftCombo.SelectedIndex = Math.Max(0, Array.IndexOf(Messages.FftValues, s.WaveFft));
@@ -300,8 +298,6 @@ internal sealed partial class SettingsForm : UiWindow
 
         s.WaveModel = ModelValue;
         s.WaveAlign = Math.Max(0, AlignRadioGroup.ItemIndex);
-        s.MatchBandwidth = MatchBandwidthCheckBox.Checked ? 1 : 0;
-        s.MatchLowEnd = MatchLowEndCheckBox.Checked ? 1 : 0;
         s.FreqModel = Math.Max(0, FreqModelRadioGroup.ItemIndex);
         s.RemoveSubsonic = SubsonicCheckBox.Checked ? 1 : 0;
         s.WaveFft = Messages.FftValues[Math.Max(0, FftCombo.SelectedIndex)];
@@ -372,8 +368,7 @@ internal sealed partial class SettingsForm : UiWindow
         ModelRadioGroup.Enabled = !noExtract && wave;
         AlignRadioGroup.Enabled = aligns;
         FftBox.Enabled = !noExtract && wave && model;
-        MatchBandwidthCheckBox.Enabled = !noExtract;
-        MatchLowEndCheckBox.Enabled = SubsonicCheckBox.Enabled = !noExtract;
+        SubsonicCheckBox.Enabled = !noExtract;
 
         // 揃えた組の自動命名は _aligned を使うので、声の suffix は使わない。
         VnameEdit.Enabled = AppendLabel.Enabled = VnameCheckBox.Checked && !noExtract;
@@ -419,9 +414,7 @@ internal sealed partial class SettingsForm : UiWindow
         Tip(AlignRadioGroup, () => Messages.Tips.Align, () => Pair() || !Wave() || Model() ? null : Messages.Tips.BecauseV3Align);
         Tip(FftBox, () => Messages.Tips.Fft, () =>
             Pair() ? NoX() : !Wave() ? Messages.Tips.BecauseWaveOnly : !Model() ? Messages.Tips.BecauseV3Model : null);
-        Tip(MatchLowEndCheckBox, () => Messages.Tips.MatchLowEnd, () => Pair() ? NoX() : null);
         Tip(SubsonicCheckBox, () => Messages.Tips.RemoveSubsonic, () => Pair() ? NoX() : null);
-        Tip(MatchBandwidthCheckBox, () => Messages.Tips.MatchBandwidth, () => Pair() ? NoX() : null);
 
         var waveButtons = ModelRadioGroup.Buttons;
         for (int i = 0; i < waveButtons.Count && i < Messages.ModelOrder.Length; ++i)

@@ -82,9 +82,7 @@ void toCpp(const UtagoeSettings& c, Settings& s) {
     s.appIcon.assign(c.appIcon, strnlen(c.appIcon, UTAGOE_NAME_MAX));
     s.uiLanguage.assign(c.uiLanguage, strnlen(c.uiLanguage, UTAGOE_NAME_MAX));
     s.overwriteOutput = c.overwriteOutput != 0;
-    s.matchBandwidth = c.matchBandwidth != 0;
     s.normalizeOutput = c.normalizeOutput != 0;
-    s.matchLowEnd = c.matchLowEnd != 0;
     s.removeSubsonic = c.removeSubsonic != 0;
     s.waveFft = validFft(c.waveFft);
     s.cacheSteps = c.cacheSteps != 0;
@@ -136,9 +134,7 @@ void toC(const Settings& s, UtagoeSettings& c) {
     copyString(c.appIcon, UTAGOE_NAME_MAX, s.appIcon);
     copyString(c.uiLanguage, UTAGOE_NAME_MAX, s.uiLanguage);
     c.overwriteOutput = s.overwriteOutput ? 1 : 0;
-    c.matchBandwidth = s.matchBandwidth ? 1 : 0;
     c.normalizeOutput = s.normalizeOutput ? 1 : 0;
-    c.matchLowEnd = s.matchLowEnd ? 1 : 0;
     c.removeSubsonic = s.removeSubsonic ? 1 : 0;
     c.waveFft = s.waveFft;
     c.cacheSteps = s.cacheSteps ? 1 : 0;
@@ -250,8 +246,6 @@ std::string describeMethod(const Settings& s) {
     }
     if (wave && model)
         add(s.waveFft > 0 ? "frequency resolution " + std::to_string(s.waveFft) : std::string("frequency resolution automatic"));
-    if (s.matchBandwidth) add("match bandwidth");
-    if (s.matchLowEnd) add("match low end");
     if (s.removeSubsonic) add("remove sub-bass rumble");
     if (s.centralize) add("centralization");
     if (s.lowPass) add("low-pass");

@@ -41,7 +41,7 @@ internal sealed class FaqView : Panel
         }),
         (() => Messages.FaqPreparing, new Func<string>[]
         {
-            () => Messages.Tips.MatchBandwidth, () => Messages.Tips.MatchLowEnd, () => Messages.Tips.RemoveSubsonic,
+            () => Messages.Tips.RemoveSubsonic,
         }),
         (() => Messages.FaqV3, new Func<string>[]
         {

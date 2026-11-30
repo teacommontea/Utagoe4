@@ -100,8 +100,6 @@ internal static class Messages
     public static string LevelGroup => L.T("Instrumental Level Adjustment");
     public static string[] AlignNames => L.A( "Utagoe v3 analysis", "Cross-correlation"
     );
-    public static string MatchBandwidth => L.T("Match lowest bandwidth");
-    public static string MatchLowEnd => L.T("Match low end");
     public static string RemoveSubsonic => L.T("Remove sub-bass rumble (below 20 Hz)");
     public static string FftGroup => L.T("Frequency Resolution");
     public static readonly int[] FftValues = { 0, 1024, 2048, 4096, 8192 };
@@ -212,21 +210,6 @@ internal static class Messages
             "a compressor or a speaker reacts to it and the vocal pumps with the beat.\n\n" +
             "This filters the result below 20 Hz, where a voice has nothing. Unlike the rest of the waveform methods it removes " +
             "content instead of subtracting the instrumental, so it is off by default.");
-        public static string MatchLowEnd => L.T("Match Low End\n" +
-            "Two masters almost never share the same low-frequency phase: one has usually been through an extra DC or high-pass filter. " +
-            "The mix's limiter also rides the bass slightly when the vocal comes in. Left alone, every kick and bass note leaks into the vocal " +
-            "and pumps with the beat.\n\n" +
-            "This measures both below 200 Hz, where the vocal can't get in the way, and corrects the instrumental before any method runs. " +
-            "The vocal's own low end is left alone. Adds a few seconds per song.");
-        public static string MatchBandwidth => L.T("Match Lowest Bandwidth\n" +
-            "When one file has been through a lossy codec (MP3, AAC, Ogg Vorbis, Opus, WMA) and the other hasn't, or was coded harder, " +
-            "the worse file is missing the top of the spectrum, and subtraction leaves the other file's high end behind as hiss.\n\n" +
-            "This finds the file with less real data (the instrumental gets a little leeway, since it naturally has less high end) " +
-            "and follows its cutoff moment by moment, removing the same high end from the better file before they are subtracted. " +
-            "The vocal can only keep what the worse file still has. " +
-            "Files that are stored lossless but were made from a lossy copy are recognised by their cutoff too.\n\n" +
-            "The codec's other damage, such as quantization noise and pre-echo, is random and can't be copied onto the better file; " +
-            "doing that would only add more noise. When both files are equally good, or the worse file's cutoff is too unsteady to follow, nothing is changed.");
         public static string Stats(string name, AlgoStats? s) => s is not { } v ? name :
             string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 "{0}\nSDR {1:+0.0;-0.0} dB\nSIR {2:+0.0;-0.0} dB\nSAR {3:+0.0;-0.0} dB", name, v.Sdr, v.Sir, v.Sar);

@@ -7,8 +7,6 @@
 #include "freq_engine.h"
 #include "../src/gpu.h"
 #include "../src/log.h"
-#include "../src/algorithms/bandwidth/bw.h"
-#include "../src/algorithms/lowend/lowend.h"
 #include "utagoe.h"
 #include "utagoe_c.h"
 #include "vocal_func.h"
@@ -1179,186 +1177,6 @@ void testSettingsRoundTrip() {
     fs::remove(fs::u8path(path));
 }
 
-double highBandDb(const AudioBuffer& a, double fromHz) {
-    const std::size_t n = 8192;
-    FftTables tables(n);
-    std::vector<float> buf(2 * n);
-    double e = 0;
-    for (std::size_t start = n; start + n < a.frames(); start += n)
-        for (int c = 0; c < a.channels; ++c) {
-            for (std::size_t j = 0; j < n; ++j) {
-                const double w = 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(j) / n);
-                buf[2 * j] = static_cast<float>(a.samples[(start + j) * static_cast<std::size_t>(a.channels) + static_cast<std::size_t>(c)] * w);
-                buf[2 * j + 1] = 0.0f;
-            }
-            fft_forward(buf.data(), n, tables);
-            for (std::size_t k = static_cast<std::size_t>(fromHz * n / a.sampleRate); k < n / 2; ++k)
-                e += static_cast<double>(buf[2 * k]) * buf[2 * k] + static_cast<double>(buf[2 * k + 1]) * buf[2 * k + 1];
-        }
-    return 10 * std::log10(e + 1e-30);
-}
-
-void testBandwidth() {
-    say("Match lowest bandwidth\n");
-    const int rate = 44100;
-    const std::size_t frames = static_cast<std::size_t>(rate) * 8;
-    unsigned state = 777;
-    auto noise = [&]() {
-        state = state * 1664525u + 1013904223u;
-        return static_cast<double>(state >> 8) / 16777216.0 * 2.0 - 1.0;
-    };
-    AudioBuffer inst, full;
-    inst.sampleRate = full.sampleRate = rate;
-    inst.channels = full.channels = 2;
-    inst.samples.resize(frames * 2);
-    full.samples.resize(frames * 2);
-    for (std::size_t f = 0; f < frames; ++f) {
-        const double t = static_cast<double>(f) / rate;
-        const double voc = 0.15 * std::sin(2 * PI * 440 * t) + 0.05 * std::sin(2 * PI * 880 * t);
-        for (int c = 0; c < 2; ++c) {
-            const double v = 0.08 * noise() + 0.1 * std::sin(2 * PI * (110 + 55 * c) * t);
-            inst.samples[f * 2 + static_cast<std::size_t>(c)] = static_cast<float>(v);
-            full.samples[f * 2 + static_cast<std::size_t>(c)] = static_cast<float>(v + voc);
-        }
-    }
-    AudioBuffer lossy = full;
-    const bw::Profile shape = bw::analyse(lossy.samples, 2, rate);
-    bw::lowpassToCurve(lossy.samples, 2, rate, std::vector<double>(shape.cutoffHz.size(), 15000.0), shape.nFft, shape.hop);
-    const bw::Profile po = bw::analyse(lossy.samples, 2, rate), pi = bw::analyse(inst.samples, 2, rate);
-    const bw::Report rep = bw::decide(po, pi);
-    say("    lowpassed original: cutoff %.0f Hz in %.0f%% of frames, instrumental %.0f%%\n", po.typicalHz, po.cliffShare * 100, pi.cliffShare * 100);
-    check(rep.worse == bw::Worse::Original && std::abs(po.typicalHz - 15000) < 300, "finds the lowpassed original as the worse file");
-
-    AudioBuffer sparse = inst;
-    for (std::size_t f = 0; f < frames; ++f) {
-        const double t = static_cast<double>(f) / rate;
-        const bool bright = std::fmod(t, 1.0) < 0.35;
-        for (int c = 0; c < 2; ++c)
-            sparse.samples[f * 2 + static_cast<std::size_t>(c)] =
-                static_cast<float>((bright ? 0.08 * noise() : 0.0) + 0.1 * std::sin(2 * PI * (110 + 55 * c) * t));
-    }
-    const bw::Profile ss = bw::analyse(sparse.samples, 2, rate);
-    bw::lowpassToCurve(sparse.samples, 2, rate, std::vector<double>(ss.cutoffHz.size(), 16000.0), ss.nFft, ss.hop);
-    const bw::Profile ps = bw::analyse(sparse.samples, 2, rate);
-    say("    hard 16 kHz wall with high end in only 35%% of the song: cutoff %.0f Hz in %.0f%% of the frames that reach it\n", ps.typicalHz, ps.cliffShare * 100);
-    check(ps.cliffShare >= 0.9 && std::abs(ps.typicalHz - 16000) < 300, "a hard cutoff counts only frames with content up there");
-
-    Settings s;
-    s.mergeMode = MergeMode::ByWaveform;
-    s.waveModel = WaveModel::V3;
-    s.matchBandwidth = false;
-    const ExtractResult off = extract(lossy, inst, s, false);
-    s.matchBandwidth = true;
-    const ExtractResult on = extract(lossy, inst, s, false);
-    const double hiOff = highBandDb(off.vocal, 15500), hiOn = highBandDb(on.vocal, 15500);
-    say("    vocal output above 15.5 kHz: %.1f dB without matching, %.1f dB with\n", hiOff, hiOn);
-    check(off && on && hiOn < hiOff - 20, "matching removes the instrumental's high end the original never had");
-
-    s.matchBandwidth = false;
-    const ExtractResult a = extract(full, inst, s, false);
-    s.matchBandwidth = true;
-    const ExtractResult b = extract(full, inst, s, false);
-    double diff = 0;
-    for (std::size_t k = 0; k < a.vocal.samples.size() && k < b.vocal.samples.size(); ++k)
-        diff = std::max(diff, static_cast<double>(std::abs(a.vocal.samples[k] - b.vocal.samples[k])));
-    check(a && b && diff == 0.0, "two full-band files are left untouched");
-}
-
-void testLowEnd() {
-    say("Low-end match\n");
-    const int rate = 44100;
-    const std::size_t frames = static_cast<std::size_t>(rate) * 60;
-    std::vector<double> kick(frames, 0.0), bass(frames, 0.0), voc(frames, 0.0), hat(frames, 0.0);
-    for (std::size_t f = 0; f < frames; ++f) {
-        const double t = static_cast<double>(f) / rate;
-        const double beat = std::fmod(t, 0.5);
-        kick[f] = 0.6 * std::exp(-beat * 18.0) * std::sin(2 * PI * (48.0 + 90.0 * std::exp(-beat * 30.0)) * beat);
-        bass[f] = 0.15 * std::sin(2 * PI * (t < 30 ? 55.0 : 65.4) * t);
-        voc[f] = 0.12 * std::sin(2 * PI * 147.0 * t) * (0.6 + 0.4 * std::sin(2 * PI * 0.3 * t));
-        hat[f] = 0.03 * std::sin(2 * PI * 7000.0 * t) * std::exp(-std::fmod(t + 0.25, 0.5) * 60.0);
-    }
-    {
-        uint32_t seed = 12345u;
-        double b1 = 0, b2 = 0, b3 = 0;
-        for (std::size_t f = 0; f < frames; ++f) {
-            seed = seed * 1664525u + 1013904223u;
-            const double white = static_cast<double>(seed >> 8) / 8388608.0 - 1.0;
-            b1 += 0.35 * (white - b1);
-            b2 += 0.02 * (white - b2);
-            b3 += 0.004 * (b1 - b2 - b3);
-            hat[f] += 0.25 * (b1 - b2 - b3);
-        }
-    }
-    const double fc = 6.0, a = 1.0 / (1.0 + 2 * PI * fc / rate);
-    std::vector<double> instHp(frames, 0.0);
-    double prevIn = 0, prevOut = 0;
-    for (std::size_t f = 0; f < frames; ++f) {
-        const double in = kick[f] + bass[f] + hat[f];
-        prevOut = a * (prevOut + in - prevIn);
-        prevIn = in;
-        instHp[f] = prevOut;
-    }
-    AudioBuffer mix, inst;
-    mix.sampleRate = inst.sampleRate = rate;
-    mix.channels = inst.channels = 2;
-    mix.samples.resize(frames * 2);
-    inst.samples.resize(frames * 2);
-    const double ppm = 4e-6;
-    for (std::size_t f = 0; f < frames; ++f) {
-        const double t = static_cast<double>(f) / rate;
-        const double ride = std::pow(10.0, 0.3 * std::sin(2 * PI * 0.7 * t) / 20.0);
-        const double m = ride * (kick[f] + bass[f]) + hat[f] + voc[f];
-        mix.samples[2 * f] = mix.samples[2 * f + 1] = static_cast<float>(m);
-        const double src = static_cast<double>(f) * (1.0 + ppm);
-        const std::size_t i0 = static_cast<std::size_t>(src);
-        const double fr = src - static_cast<double>(i0);
-        const double v = i0 + 1 < frames ? instHp[i0] * (1 - fr) + instHp[i0 + 1] * fr : 0.0;
-        inst.samples[2 * f] = inst.samples[2 * f + 1] = static_cast<float>(v);
-    }
-    std::vector<float> out;
-    const lowend::Report r = lowend::match(mix.samples, inst.samples, 2, rate, out);
-    say("    applied %d, phase %+.1f / %+.1f deg at 30 / 60 Hz, drift %.2f ppm, bass ride %+.2f..%+.2f dB\n", r.applied ? 1 : 0, r.phase30,
-        r.phase60, r.driftPpm, r.ride5Db, r.ride95Db);
-    check(r.applied && r.phase30 < -5.0 && r.phase30 > -20.0 && std::abs(r.driftPpm - 4.0) < 0.5, "low-end match finds the extra high-pass and the clock drift");
-
-    auto leakDb = [&](const std::vector<float>& instrumental) {
-        std::vector<double> lo(frames), li(frames);
-        double sm = 0, si = 0, smi = 0;
-        const std::size_t start = static_cast<std::size_t>(rate) * 5, stop = frames - static_cast<std::size_t>(rate) * 5;
-        double prevM = 0, prevI = 0;
-        const double k = 1.0 - std::exp(-2 * PI * 120.0 / rate);
-        for (std::size_t f = 0; f < frames; ++f) {
-            const double t = static_cast<double>(f);
-            const double lag = t * ppm;
-            long long j = static_cast<long long>(std::llround(t - lag));
-            const double iv = j >= 0 && static_cast<std::size_t>(j) < frames ? instrumental[static_cast<std::size_t>(j) * 2] : 0.0;
-            prevM += k * (mix.samples[2 * f] - voc[f] - prevM);
-            prevI += k * (iv - prevI);
-            lo[f] = prevM;
-            li[f] = prevI;
-        }
-        for (std::size_t f = start; f < stop; ++f) {
-            sm += lo[f] * lo[f];
-            si += li[f] * li[f];
-            smi += lo[f] * li[f];
-        }
-        const double g = smi / si;
-        double e = 0;
-        for (std::size_t f = start; f < stop; ++f) e += (lo[f] - g * li[f]) * (lo[f] - g * li[f]);
-        return 10.0 * std::log10(e / sm);
-    };
-    const double before = leakDb(inst.samples), after = leakDb(out);
-    say("    kick and bass left after subtracting: %.1f dB before, %.1f dB after\n", before, after);
-    check(after < before - 10.0, "low-end match takes at least 10 dB more kick and bass out");
-
-    double vin = 0, vout = 0;
-    for (std::size_t f = 0; f < frames; ++f) {
-        vin += std::abs(inst.samples[2 * f]);
-        vout += std::abs(out[2 * f]);
-    }
-    check(std::abs(20 * std::log10(vout / vin)) < 1.0, "low-end match leaves the instrumental's level alone");
-}
-
 void testIntermediates() {
     say("Intermediate files\n");
     const int sr = 44100;
@@ -1390,7 +1208,6 @@ void testIntermediates() {
     check(c.saveMask == kSaveDefault, "only the default output is saved by default");
     c.mergeMode = 1;
     c.waveModel = 6;
-    c.matchLowEnd = 0;
     c.outputFormat = 0;
     c.outputDepth = static_cast<int32_t>(OutputDepth::Float32);
     c.saveMask = kSaveDefault | kSaveAligned | kSaveRaw | kSaveMembers;
@@ -1591,7 +1408,6 @@ void testStepCache() {
     c.mergeMode = 1;
     c.waveModel = 1;
     c.waveAlign = 1;
-    c.matchBandwidth = 1;
     c.outputFormat = 0;
     c.outputDepth = static_cast<int32_t>(OutputDepth::Float32);
     UtagoeResult res{};
@@ -1632,11 +1448,9 @@ int runAll() {
     testProcessingPaths();
     testGpu();
     testWaveModels();
-    testBandwidth();
     testNormalise();
     testIntermediates();
     testStepCache();
-    testLowEnd();
     testExtract();
     testAlignedPair();
     testLegacyBitExact();

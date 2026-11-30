@@ -55,8 +55,6 @@ partial class SettingsForm
     private Label GpuStatusLabel = null!;
     private VclRadioGroup ModelRadioGroup = null!;
     private VclRadioGroup AlignRadioGroup = null!;
-    private ThemedCheckBox MatchBandwidthCheckBox = null!;
-    private ThemedCheckBox MatchLowEndCheckBox = null!;
     private ThemedCheckBox SubsonicCheckBox = null!;
     private ComboBox OutDepthCombo = null!;
     private ComboBox OutBitrateCombo = null!;
@@ -129,11 +127,9 @@ partial class SettingsForm
         KvolBox.Controls.AddRange(new Control[] { KvolText, KvolWeak, KvolStrong, KvolTrackBar });
         FreqMainPage.Controls.AddRange(new Control[] { FreqModelRadioGroup, SoundQtyGroup, KvolBox });
 
-        SharedMain = Element.Box(new Rectangle(286, 8, 270, 116), 3);
+        SharedMain = Element.Box(new Rectangle(286, 8, 270, 66), 3);
         AlignRadioGroup = Element.Choices(() => Messages.AlignGroup, new Rectangle(0, 0, 270, 66), 0, () => Messages.AlignNames);
-        MatchBandwidthCheckBox = Element.Check(() => Messages.MatchBandwidth, new Rectangle(4, 74, 262, 17), 1);
-        MatchLowEndCheckBox = Element.Check(() => Messages.MatchLowEnd, new Rectangle(4, 94, 262, 17), 2);
-        SharedMain.Controls.AddRange(new Control[] { AlignRadioGroup, MatchBandwidthCheckBox, MatchLowEndCheckBox });
+        SharedMain.Controls.Add(AlignRadioGroup);
 
         SharedSettings = Element.Box(new Rectangle(8, 8, 370, 250), 0);
         IntroRadioGroup = Element.Choices("Intro Analysis", new Rectangle(0, 0, 120, 128), 0, "Automatic", "Normal", "Detailed", "None");
@@ -164,7 +160,7 @@ partial class SettingsForm
 
         ModelRadioGroup = Element.Choices(() => Messages.ModelGroup, new Rectangle(8, 8, 270, 70), 0, () => Messages.ModelNames);
 
-        var modelNote = Element.Text(() => Messages.ModelNote, new Rectangle(290, 130, 266, 30));
+        var modelNote = Element.Text(() => Messages.ModelNote, new Rectangle(290, 80, 266, 30));
         modelNote.UseMnemonic = true;
         WaveMainPage.Controls.AddRange(new Control[] { ModelRadioGroup, modelNote });
 

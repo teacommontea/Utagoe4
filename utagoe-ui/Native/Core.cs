@@ -72,11 +72,8 @@ internal unsafe struct CoreSettings
 
     public int OverwriteOutput;
 
-    public int MatchBandwidth;
-
     public int NormalizeOutput;
 
-    public int MatchLowEnd;
     public int RemoveSubsonic;
     public int FreqModel;
     public int SaveMask;

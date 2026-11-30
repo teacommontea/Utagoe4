@@ -40,7 +40,7 @@ internal sealed class AboutForm : UiWindow
 
     private static string WindowsNote => L.T("Also uses Media Foundation and Direct3D 11, which are part of Windows.");
 
-    private const string GitHubUrl = "https://github.com/mstrjk/Utagoe4";
+    private const string GitHubUrl = "https://github.com/teacommontea/Utagoe4";
 
     private static readonly WindowSpec Definition = new()
     {
@@ -82,7 +82,7 @@ internal sealed class AboutForm : UiWindow
         _ackLink.TabIndex = 1;
         _ackLink.LinkClicked += (_, _) => { _expanded = !_expanded; Relayout(); };
 
-        _gitLink = Element.Link("GitHub: github.com/mstrjk/Utagoe4", GitHubUrl, 8);
+        _gitLink = Element.Link("GitHub: github.com/teacommontea/Utagoe4", GitHubUrl, 8);
         _gitLink.TabIndex = 4;
 
         _ackPanel = Element.ScrollArea(2, visible: false);
